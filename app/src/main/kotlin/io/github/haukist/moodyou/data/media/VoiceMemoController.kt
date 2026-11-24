@@ -85,7 +85,7 @@ class VoiceMemoController(private val context: Context) {
       return false
     }
     stopPlayback()
-    val file = MediaStorageHelper.resolveFile(context, relativePath)
+    val file = MediaStorageHelper.resolveSafeFile(context, relativePath) ?: return false
     if (!file.exists()) return false
     return runCatching {
       val mp = MediaPlayer().apply {

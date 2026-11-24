@@ -242,7 +242,7 @@ fun MoreScreen(
           }
         }.onSuccess { summary ->
           if (summary != null) {
-            onShowMessage("復元完了：記録 ${summary.entryCount}件 / 気分 ${summary.moodCount}件")
+            onShowMessage(formatRestoreSuccessMessage(summary, encrypted = false))
           }
         }.onFailure { err ->
           onShowMessage("復元に失敗しました: ${err.message}")
@@ -1021,7 +1021,7 @@ fun MoreScreen(
                   scope.launch {
                     runCatching { onImportBackupBytes(bytes, secret.toCharArray()) }
                       .onSuccess { summary ->
-                        onShowMessage("暗号化バックアップから復元しました（記録 ${summary.entryCount}件）")
+                        onShowMessage(formatRestoreSuccessMessage(summary, encrypted = true))
                       }
                       .onFailure { err ->
                         onShowMessage("復元に失敗しました: ${err.message}")
@@ -1047,6 +1047,23 @@ fun MoreScreen(
       },
     )
   }
+}
+
+private fun formatRestoreSuccessMessage(
+  summary: BackupImportSummary,
+  encrypted: Boolean,
+): String {
+  val base = if (encrypted) {
+    "暗号化バックアップから復元しました（記録 ${summary.entryCount}件）"
+  } else {
+    "復元完了：記録 ${summary.entryCount}件 / 気分 ${summary.moodCount}件"
+  }
+  val suffix = if (summary.skippedMediaCount > 0) {
+    "（不正パスのメディア ${summary.skippedMediaCount}件は除外）"
+  } else {
+    ""
+  }
+  return base + suffix
 }
 
 @Composable

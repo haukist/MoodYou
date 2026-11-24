@@ -17,6 +17,7 @@ import io.github.haukist.moodyou.data.local.entity.MoodGroupEntity
 import io.github.haukist.moodyou.data.local.entity.ReminderEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
+import io.github.haukist.moodyou.data.media.MediaPathValidator
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,6 +38,7 @@ data class BackupImportSummary(
   val goalCount: Int = 0,
   val scaleCount: Int = 0,
   val milestoneCount: Int = 0,
+  val skippedMediaCount: Int = 0,
 )
 
 class BackupManager(
@@ -44,15 +46,6 @@ class BackupManager(
   private val preferencesRepository: UserPreferencesRepository,
   private val filesDir: File? = null,
 ) {
-  companion object {
-    val json = Json {
-      prettyPrint = true
-      ignoreUnknownKeys = true
-      encodeDefaults = true
-    }
-    private const val BACKUP_JSON_ENTRY = "backup.json"
-  }
-
   suspend fun createBackupPayload(): MoodYouBackupV1 = withContext(Dispatchers.IO) {
     val moodDao = database.moodDao()
     val activityDao = database.activityDao()
@@ -251,20 +244,10 @@ class BackupManager(
       zos.closeEntry()
 
       if (root != null) {
-        val mediaPaths = (
-          payload.entryPhotos.map { it.relativePath } +
-            payload.entryVoiceMemos.map { it.relativePath } +
-            payload.milestones.mapNotNull { it.coverPhotoPath }
-          ).distinct()
-        for (relPath in mediaPaths) {
-          val safeRel = relPath.trimStart('/', '\\').replace('\\', '/')
-          val file = File(root, safeRel)
-          if (file.exists() && file.isFile) {
-            zos.putNextEntry(ZipEntry(safeRel))
-            file.inputStream().use { it.copyTo(zos) }
-            zos.closeEntry()
-          }
-        }
+        val rawPaths = payload.entryPhotos.map { it.relativePath } +
+          payload.entryVoiceMemos.map { it.relativePath } +
+          payload.milestones.mapNotNull { it.coverPhotoPath }
+        writeSafeMediaToZip(zos, root, rawPaths)
       }
     }
     return payload.entries.size
@@ -290,7 +273,7 @@ class BackupManager(
     } else {
       rawBytes
     }
-    val jsonText = extractJsonAndMedia(plainBytes)
+    val jsonText = extractArchiveEntries(plainBytes, filesDir)
     val payload = json.decodeFromString<MoodYouBackupV1>(jsonText)
     restorePayload(payload)
   }
@@ -303,210 +286,11 @@ class BackupManager(
       "バックアップデータに気分定義が含まれていません。"
     }
 
-    database.withTransaction {
-      val moodDao = database.moodDao()
-      val activityDao = database.activityDao()
-      val entryDao = database.entryDao()
-      val reminderDao = database.reminderDao()
-      val scaleDao = database.scaleDao()
-      val templateDao = database.writingTemplateDao()
-      val goalDao = database.goalDao()
-      val milestoneDao = database.milestoneDao()
-
-      entryDao.clearVoiceMemos()
-      entryDao.clearPhotos()
-      entryDao.clearScaleValues()
-      entryDao.clearCrossRefs()
-      entryDao.clearEntries()
-      goalDao.clearGoals()
-      milestoneDao.deleteAll()
-      activityDao.clearActivities()
-      activityDao.clearGroups()
-      moodDao.clearMoods()
-      moodDao.clearMoodGroups()
-      reminderDao.clearReminders()
-      scaleDao.clearScales()
-      templateDao.clearTemplates()
-
-      moodDao.insertMoodGroups(
-        payload.moodGroups.map {
-          MoodGroupEntity(id = it.id, defaultKey = it.defaultKey, sortOrder = it.sortOrder)
-        }
-      )
-      moodDao.insertMoods(
-        payload.moods.map {
-          MoodEntity(
-            id = it.id,
-            groupId = it.groupId,
-            name = it.name,
-            iconKey = it.iconKey,
-            sortOrder = it.sortOrder,
-            isArchived = it.isArchived,
-            isDefault = it.isDefault,
-          )
-        }
-      )
-      activityDao.insertGroups(
-        payload.activityGroups.map {
-          ActivityGroupEntity(
-            id = it.id,
-            name = it.name,
-            sortOrder = it.sortOrder,
-            isCollapsed = it.isCollapsed,
-            isArchived = it.isArchived,
-          )
-        }
-      )
-      activityDao.insertActivities(
-        payload.activities.map {
-          ActivityEntity(
-            id = it.id,
-            groupId = it.groupId,
-            name = it.name,
-            iconKey = it.iconKey,
-            sortOrder = it.sortOrder,
-            isArchived = it.isArchived,
-          )
-        }
-      )
-      if (payload.scales.isNotEmpty()) {
-        scaleDao.insertScales(
-          payload.scales.map {
-            ScaleEntity(
-              id = it.id,
-              name = it.name,
-              iconKey = it.iconKey,
-              scaleType = it.scaleType,
-              labelsJson = it.labelsJson,
-              sortOrder = it.sortOrder,
-              isArchived = it.isArchived,
-            )
-          }
-        )
-      }
-      entryDao.insertEntries(
-        payload.entries.map {
-          EntryEntity(
-            id = it.id,
-            moodId = it.moodId,
-            timestampUtc = it.timestampUtc,
-            logicalDate = it.logicalDate,
-            noteTitle = it.noteTitle,
-            noteText = it.noteText,
-            isFavorite = it.isFavorite,
-            createdAt = it.createdAt,
-            updatedAt = it.updatedAt,
-          )
-        }
-      )
-      entryDao.insertCrossRefs(
-        payload.entryActivities.map {
-          EntryActivityCrossRef(entryId = it.entryId, activityId = it.activityId)
-        }
-      )
-      if (payload.entryScaleValues.isNotEmpty()) {
-        entryDao.insertScaleValues(
-          payload.entryScaleValues.map {
-            EntryScaleValueEntity(entryId = it.entryId, scaleId = it.scaleId, value = it.value)
-          }
-        )
-      }
-      if (payload.entryPhotos.isNotEmpty()) {
-        entryDao.insertPhotos(
-          payload.entryPhotos.map {
-            EntryPhotoEntity(
-              id = it.id,
-              entryId = it.entryId,
-              relativePath = it.relativePath,
-              width = it.width,
-              height = it.height,
-              sortOrder = it.sortOrder,
-              createdAt = it.createdAt,
-            )
-          }
-        )
-      }
-      if (payload.entryVoiceMemos.isNotEmpty()) {
-        entryDao.insertVoiceMemos(
-          payload.entryVoiceMemos.map {
-            EntryVoiceMemoEntity(
-              id = it.id,
-              entryId = it.entryId,
-              relativePath = it.relativePath,
-              durationMs = it.durationMs,
-              createdAt = it.createdAt,
-            )
-          }
-        )
-      }
-      if (payload.writingTemplates.isNotEmpty()) {
-        templateDao.insertTemplates(
-          payload.writingTemplates.map {
-            WritingTemplateEntity(
-              id = it.id,
-              title = it.title,
-              bodyMarkdown = it.bodyMarkdown,
-              iconKey = it.iconKey,
-              isBuiltin = it.isBuiltin,
-              sortOrder = it.sortOrder,
-            )
-          }
-        )
-      } else {
-        templateDao.insertTemplates(DefaultSeedData.defaultWritingTemplates())
-      }
-      if (payload.goals.isNotEmpty()) {
-        goalDao.insertGoals(
-          payload.goals.map {
-            GoalEntity(
-              id = it.id,
-              activityId = it.activityId,
-              title = it.title,
-              repeatType = it.repeatType,
-              targetCount = it.targetCount,
-              reminderHour = it.reminderHour,
-              reminderMinute = it.reminderMinute,
-              isArchived = it.isArchived,
-              isCompleted = it.isCompleted,
-              sortOrder = it.sortOrder,
-              createdAt = it.createdAt,
-            )
-          }
-        )
-      }
-      if (payload.milestones.isNotEmpty()) {
-        milestoneDao.insertAll(
-          payload.milestones.map {
-            MilestoneEntity(
-              id = it.id,
-              category = it.category,
-              title = it.title,
-              targetDate = it.targetDate,
-              iconKey = it.iconKey,
-              coverPhotoPath = it.coverPhotoPath,
-              repeatYearly = it.repeatYearly,
-              notifyOnDay = it.notifyOnDay,
-              notifyOneDayBefore = it.notifyOneDayBefore,
-              notifyOneWeekBefore = it.notifyOneWeekBefore,
-              notifyOneMonthBefore = it.notifyOneMonthBefore,
-              sortOrder = it.sortOrder,
-              createdAt = it.createdAt,
-            )
-          }
-        )
-      }
-      reminderDao.insertReminders(
-        payload.reminders.map {
-          ReminderEntity(
-            id = it.id,
-            hour = it.hour,
-            minute = it.minute,
-            daysMask = it.daysMask,
-            message = it.message,
-            isEnabled = it.isEnabled,
-          )
-        }
-      )
+    val skippedMediaCount = database.withTransaction {
+      clearAllDatabaseTables()
+      insertMoodsAndActivities(payload)
+      insertWritingTemplatesAndScales(payload)
+      insertEntriesAndAttachments(payload) + insertGoalsMilestonesReminders(payload)
     }
 
     preferencesRepository.restoreBackupPreferences(
@@ -529,40 +313,336 @@ class BackupManager(
       goalCount = payload.goals.size,
       scaleCount = payload.scales.size,
       milestoneCount = payload.milestones.size,
+      skippedMediaCount = skippedMediaCount,
     )
   }
 
-  private fun extractJsonAndMedia(rawBytes: ByteArray): String {
-    val isZip = rawBytes.size >= 4 &&
-      rawBytes[0] == 0x50.toByte() &&
-      rawBytes[1] == 0x4B.toByte()
-    if (!isZip) {
-      return rawBytes.toString(Charsets.UTF_8)
+  private suspend fun clearAllDatabaseTables() {
+    val entryDao = database.entryDao()
+    val activityDao = database.activityDao()
+    val moodDao = database.moodDao()
+    entryDao.clearVoiceMemos()
+    entryDao.clearPhotos()
+    entryDao.clearScaleValues()
+    entryDao.clearCrossRefs()
+    entryDao.clearEntries()
+    database.goalDao().clearGoals()
+    database.milestoneDao().deleteAll()
+    activityDao.clearActivities()
+    activityDao.clearGroups()
+    moodDao.clearMoods()
+    moodDao.clearMoodGroups()
+    database.reminderDao().clearReminders()
+    database.scaleDao().clearScales()
+    database.writingTemplateDao().clearTemplates()
+  }
+
+  private suspend fun insertMoodsAndActivities(payload: MoodYouBackupV1) {
+    val moodDao = database.moodDao()
+    val activityDao = database.activityDao()
+    moodDao.insertMoodGroups(
+      payload.moodGroups.map {
+        MoodGroupEntity(id = it.id, defaultKey = it.defaultKey, sortOrder = it.sortOrder)
+      }
+    )
+    moodDao.insertMoods(
+      payload.moods.map {
+        MoodEntity(
+          id = it.id,
+          groupId = it.groupId,
+          name = it.name,
+          iconKey = it.iconKey,
+          sortOrder = it.sortOrder,
+          isArchived = it.isArchived,
+          isDefault = it.isDefault,
+        )
+      }
+    )
+    activityDao.insertGroups(
+      payload.activityGroups.map {
+        ActivityGroupEntity(
+          id = it.id,
+          name = it.name,
+          sortOrder = it.sortOrder,
+          isCollapsed = it.isCollapsed,
+          isArchived = it.isArchived,
+        )
+      }
+    )
+    activityDao.insertActivities(
+      payload.activities.map {
+        ActivityEntity(
+          id = it.id,
+          groupId = it.groupId,
+          name = it.name,
+          iconKey = it.iconKey,
+          sortOrder = it.sortOrder,
+          isArchived = it.isArchived,
+        )
+      }
+    )
+  }
+
+  private suspend fun insertWritingTemplatesAndScales(payload: MoodYouBackupV1) {
+    val templateDao = database.writingTemplateDao()
+    val templates = if (payload.writingTemplates.isNotEmpty()) {
+      payload.writingTemplates.map {
+        WritingTemplateEntity(
+          id = it.id,
+          title = it.title,
+          bodyMarkdown = it.bodyMarkdown,
+          iconKey = it.iconKey,
+          isBuiltin = it.isBuiltin,
+          sortOrder = it.sortOrder,
+        )
+      }
+    } else {
+      DefaultSeedData.defaultWritingTemplates()
     }
-    var jsonText: String? = null
-    val root = filesDir
-    val canonicalRoot = root?.canonicalPath
-    ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
-        if (!entry.isDirectory) {
-          if (entry.name == BACKUP_JSON_ENTRY || entry.name.endsWith(".json")) {
-            jsonText = zis.readBytes().toString(Charsets.UTF_8)
-          } else if (root != null && canonicalRoot != null &&
-            (entry.name.startsWith("photos/") ||
-              entry.name.startsWith("voice_memos/") ||
-              entry.name.startsWith("milestones/"))
-          ) {
-            val outFile = File(root, entry.name)
-            if (outFile.canonicalPath.startsWith(canonicalRoot + File.separator)) {
-              outFile.parentFile?.mkdirs()
-              outFile.outputStream().use { zis.copyTo(it) }
-            }
+    templateDao.insertTemplates(templates)
+    if (payload.scales.isNotEmpty()) {
+      database.scaleDao().insertScales(
+        payload.scales.map {
+          ScaleEntity(
+            id = it.id,
+            name = it.name,
+            iconKey = it.iconKey,
+            scaleType = it.scaleType,
+            labelsJson = it.labelsJson,
+            sortOrder = it.sortOrder,
+            isArchived = it.isArchived,
+          )
+        }
+      )
+    }
+  }
+
+  private suspend fun insertEntriesAndAttachments(payload: MoodYouBackupV1): Int {
+    val entryDao = database.entryDao()
+    entryDao.insertEntries(
+      payload.entries.map {
+        EntryEntity(
+          id = it.id,
+          moodId = it.moodId,
+          timestampUtc = it.timestampUtc,
+          logicalDate = it.logicalDate,
+          noteTitle = it.noteTitle,
+          noteText = it.noteText,
+          isFavorite = it.isFavorite,
+          createdAt = it.createdAt,
+          updatedAt = it.updatedAt,
+        )
+      }
+    )
+    entryDao.insertCrossRefs(
+      payload.entryActivities.map {
+        EntryActivityCrossRef(entryId = it.entryId, activityId = it.activityId)
+      }
+    )
+    if (payload.entryScaleValues.isNotEmpty()) {
+      entryDao.insertScaleValues(
+        payload.entryScaleValues.map {
+          EntryScaleValueEntity(entryId = it.entryId, scaleId = it.scaleId, value = it.value)
+        }
+      )
+    }
+    val (safePhotos, skippedPhotos) = sanitizePhotosForRestore(payload.entryPhotos)
+    if (safePhotos.isNotEmpty()) {
+      entryDao.insertPhotos(safePhotos)
+    }
+    val (safeMemos, skippedMemos) = sanitizeVoiceMemosForRestore(payload.entryVoiceMemos)
+    if (safeMemos.isNotEmpty()) {
+      entryDao.insertVoiceMemos(safeMemos)
+    }
+    return skippedPhotos + skippedMemos
+  }
+
+  private suspend fun insertGoalsMilestonesReminders(payload: MoodYouBackupV1): Int {
+    if (payload.goals.isNotEmpty()) {
+      database.goalDao().insertGoals(
+        payload.goals.map {
+          GoalEntity(
+            id = it.id,
+            activityId = it.activityId,
+            title = it.title,
+            repeatType = it.repeatType,
+            targetCount = it.targetCount,
+            reminderHour = it.reminderHour,
+            reminderMinute = it.reminderMinute,
+            isArchived = it.isArchived,
+            isCompleted = it.isCompleted,
+            sortOrder = it.sortOrder,
+            createdAt = it.createdAt,
+          )
+        }
+      )
+    }
+    val (safeMilestones, skippedCovers) = sanitizeMilestonesForRestore(payload.milestones)
+    if (safeMilestones.isNotEmpty()) {
+      database.milestoneDao().insertAll(safeMilestones)
+    }
+    database.reminderDao().insertReminders(
+      payload.reminders.map {
+        ReminderEntity(
+          id = it.id,
+          hour = it.hour,
+          minute = it.minute,
+          daysMask = it.daysMask,
+          message = it.message,
+          isEnabled = it.isEnabled,
+        )
+      }
+    )
+    return skippedCovers
+  }
+
+  companion object {
+    val json = Json {
+      prettyPrint = true
+      ignoreUnknownKeys = true
+      encodeDefaults = true
+    }
+    private const val BACKUP_JSON_ENTRY = "backup.json"
+
+    private inline fun <T, R> sanitizeItems(
+      items: List<T>,
+      transform: (T) -> R?,
+    ): Pair<List<R>, Int> {
+      val accepted = ArrayList<R>(items.size)
+      var skipped = 0
+      for (item in items) {
+        val mapped = transform(item)
+        if (mapped != null) accepted.add(mapped) else skipped++
+      }
+      return accepted to skipped
+    }
+
+    internal fun sanitizePhotosForRestore(
+      photos: List<BackupEntryPhoto>,
+    ): Pair<List<EntryPhotoEntity>, Int> = sanitizeItems(photos) { photo ->
+      val safePath = MediaPathValidator.normalizeRelativeMediaPath(photo.relativePath)
+        ?: return@sanitizeItems null
+      EntryPhotoEntity(
+        id = photo.id,
+        entryId = photo.entryId,
+        relativePath = safePath,
+        width = photo.width,
+        height = photo.height,
+        sortOrder = photo.sortOrder,
+        createdAt = photo.createdAt,
+      )
+    }
+
+    internal fun sanitizeVoiceMemosForRestore(
+      memos: List<BackupEntryVoiceMemo>,
+    ): Pair<List<EntryVoiceMemoEntity>, Int> = sanitizeItems(memos) { memo ->
+      val safePath = MediaPathValidator.normalizeRelativeMediaPath(memo.relativePath)
+        ?: return@sanitizeItems null
+      EntryVoiceMemoEntity(
+        id = memo.id,
+        entryId = memo.entryId,
+        relativePath = safePath,
+        durationMs = memo.durationMs,
+        createdAt = memo.createdAt,
+      )
+    }
+
+    internal fun sanitizeMilestonesForRestore(
+      milestones: List<BackupMilestone>,
+    ): Pair<List<MilestoneEntity>, Int> {
+      var skippedCovers = 0
+      val mapped = milestones.map { m ->
+        val sanitizedCover = m.coverPhotoPath?.let { raw ->
+          MediaPathValidator.normalizeRelativeMediaPath(raw).also { normalized ->
+            if (normalized == null) skippedCovers++
           }
         }
-        entry = zis.nextEntry
+        MilestoneEntity(
+          id = m.id,
+          category = m.category,
+          title = m.title,
+          targetDate = m.targetDate,
+          iconKey = m.iconKey,
+          coverPhotoPath = sanitizedCover,
+          repeatYearly = m.repeatYearly,
+          notifyOnDay = m.notifyOnDay,
+          notifyOneDayBefore = m.notifyOneDayBefore,
+          notifyOneWeekBefore = m.notifyOneWeekBefore,
+          notifyOneMonthBefore = m.notifyOneMonthBefore,
+          sortOrder = m.sortOrder,
+          createdAt = m.createdAt,
+        )
+      }
+      return mapped to skippedCovers
+    }
+
+    internal fun writeSafeMediaToZip(
+      zos: ZipOutputStream,
+      filesDir: File,
+      rawPaths: List<String>,
+    ) {
+      val safePaths = rawPaths.mapNotNull { MediaPathValidator.normalizeRelativeMediaPath(it) }.distinct()
+      for (safeRel in safePaths) {
+        val file = MediaPathValidator.resolveSafeMediaFile(filesDir, safeRel) ?: continue
+        if (file.isFile) {
+          zos.putNextEntry(ZipEntry(safeRel))
+          file.inputStream().use { it.copyTo(zos) }
+          zos.closeEntry()
+        }
       }
     }
-    return jsonText ?: throw IllegalArgumentException("ZIPアーカイブ内に backup.json が見つかりません。")
+
+    internal fun extractArchiveEntries(rawBytes: ByteArray, targetMediaDir: File?): String {
+      val isZip = rawBytes.size >= 4 &&
+        rawBytes[0] == 0x50.toByte() &&
+        rawBytes[1] == 0x4B.toByte()
+      if (!isZip) {
+        return rawBytes.toString(Charsets.UTF_8)
+      }
+      var jsonText: String? = null
+      var hasExplicitBackupJson = false
+      val seenMediaPaths = HashSet<String>()
+      ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+          if (entry.isDirectory) {
+            entry = zis.nextEntry
+            continue
+          }
+          val name = entry.name
+          if (name == BACKUP_JSON_ENTRY) {
+            if (hasExplicitBackupJson) {
+              throw IllegalArgumentException("ZIPアーカイブ内に重複した backup.json が含まれています。")
+            }
+            hasExplicitBackupJson = true
+            jsonText = zis.readBytes().toString(Charsets.UTF_8)
+          } else if (jsonText == null && isRootJsonFallback(name)) {
+            jsonText = zis.readBytes().toString(Charsets.UTF_8)
+          } else if (targetMediaDir != null) {
+            writeSafeMediaEntry(zis, targetMediaDir, name, seenMediaPaths)
+          }
+          entry = zis.nextEntry
+        }
+      }
+      return jsonText ?: throw IllegalArgumentException("ZIPアーカイブ内に backup.json が見つかりません。")
+    }
+
+    private fun isRootJsonFallback(name: String): Boolean =
+      !name.contains('/') && !name.contains('\\') && name.endsWith(".json")
+
+    private fun writeSafeMediaEntry(
+      zis: ZipInputStream,
+      targetMediaDir: File,
+      entryName: String,
+      seenMediaPaths: MutableSet<String>,
+    ) {
+      val normalized = MediaPathValidator.normalizeRelativeMediaPath(entryName) ?: return
+      if (!seenMediaPaths.add(normalized)) return
+      val outFile = MediaPathValidator.resolveSafeMediaFile(targetMediaDir, normalized) ?: return
+      if (outFile.exists() && outFile.isDirectory) return
+      val parent = outFile.parentFile
+      if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) return
+      outFile.outputStream().use { zis.copyTo(it) }
+    }
   }
 }

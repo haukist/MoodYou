@@ -70,7 +70,7 @@ fun LocalPhotoImage(
     if (bitmap != null) return@LaunchedEffect
     val loaded = withContext(Dispatchers.IO) {
       runCatching {
-        val file = MediaStorageHelper.resolveFile(context, relativePath)
+        val file = MediaStorageHelper.resolveSafeFile(context, relativePath) ?: return@runCatching null
         if (!file.exists()) return@runCatching null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)

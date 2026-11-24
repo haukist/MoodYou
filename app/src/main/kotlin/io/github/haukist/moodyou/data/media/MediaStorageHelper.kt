@@ -20,18 +20,16 @@ data class ImportedPhoto(
 
 /** Manages app-private storage for entry photos and voice memos. */
 object MediaStorageHelper {
-  private const val PHOTOS_DIR = "photos"
-  private const val VOICE_MEMOS_DIR = "voice_memos"
+  private const val PHOTOS_DIR = MediaPathValidator.PHOTOS_DIR
+  private const val VOICE_MEMOS_DIR = MediaPathValidator.VOICE_MEMOS_DIR
   private const val MAX_DIMENSION_PX = 1600
 
-  fun resolveFile(context: Context, relativePath: String): File {
-    val sanitized = relativePath.trimStart('/', '\\')
-    return File(context.filesDir, sanitized)
-  }
+  fun resolveSafeFile(context: Context, relativePath: String): File? =
+    MediaPathValidator.resolveSafeMediaFile(context.filesDir, relativePath)
 
   fun deleteRelativeFile(context: Context, relativePath: String) {
     runCatching {
-      val file = resolveFile(context, relativePath)
+      val file = resolveSafeFile(context, relativePath) ?: return
       if (file.exists()) file.delete()
     }
   }

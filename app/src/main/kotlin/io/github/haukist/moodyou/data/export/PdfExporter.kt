@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
+import io.github.haukist.moodyou.data.media.MediaPathValidator
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.domain.MarkdownFormatter
 import io.github.haukist.moodyou.domain.StatsCalculator
@@ -332,7 +333,8 @@ object PdfExporter {
             if (drawnInRow == 0) {
               ensureSpace(thumbSize + 8f)
             }
-            val bitmap = decodeDownsampledBitmap(File(filesDir, photo.relativePath), 200)
+            val photoFile = MediaPathValidator.resolveSafeMediaFile(filesDir, photo.relativePath)
+            val bitmap = photoFile?.let { decodeDownsampledBitmap(it, 200) }
             if (bitmap != null) {
               val x = MARGIN_X + 22f + drawnInRow * (thumbSize + gap)
               drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
