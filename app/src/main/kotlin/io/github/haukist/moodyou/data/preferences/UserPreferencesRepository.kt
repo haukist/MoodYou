@@ -2,11 +2,13 @@ package io.github.haukist.moodyou.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -15,11 +17,25 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import java.io.IOException
 
+internal val KEY_MAIN_RECOVERED_FROM_CORRUPTION = booleanPreferencesKey("recovered_from_corruption")
+internal val KEY_DEVICE_RECOVERED_FROM_CORRUPTION = booleanPreferencesKey("device_recovered_from_corruption")
+
+internal fun createPreferencesCorruptionHandler(
+  recoveryMarkerKey: Preferences.Key<Boolean> = KEY_MAIN_RECOVERED_FROM_CORRUPTION,
+): ReplaceFileCorruptionHandler<Preferences> =
+  ReplaceFileCorruptionHandler { preferencesOf(recoveryMarkerKey to true) }
+
 /** Backed-up user preferences (theme, PIN lock, general settings). */
-private val Context.moodYouDataStore: DataStore<Preferences> by preferencesDataStore(name = "moodyou_prefs")
+private val Context.moodYouDataStore: DataStore<Preferences> by preferencesDataStore(
+  name = "moodyou_prefs",
+  corruptionHandler = createPreferencesCorruptionHandler(KEY_MAIN_RECOVERED_FROM_CORRUPTION),
+)
 
 /** Device-local preferences excluded from cloud backup / device transfer (SAF URI, Keystore-wrapped passphrase). */
-private val Context.moodYouDeviceDataStore: DataStore<Preferences> by preferencesDataStore(name = "moodyou_device_prefs")
+private val Context.moodYouDeviceDataStore: DataStore<Preferences> by preferencesDataStore(
+  name = "moodyou_device_prefs",
+  corruptionHandler = createPreferencesCorruptionHandler(KEY_DEVICE_RECOVERED_FROM_CORRUPTION),
+)
 
 enum class ThemeMode {
   SYSTEM,
@@ -76,6 +92,7 @@ data class UserPreferences(
   val lastAutoBackupStatus: String? = null,
   val lastDailyInsightNotificationDate: String? = null,
   val hasCreatedBackup: Boolean = false,
+  val recoveredFromCorruption: Boolean = false,
 ) {
   val isPinLockEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
 }
@@ -145,6 +162,8 @@ class UserPreferencesRepository(
       lastAutoBackupStatus = devicePrefs[DeviceKeys.LAST_AUTO_BACKUP_STATUS],
       lastDailyInsightNotificationDate = devicePrefs[DeviceKeys.LAST_DAILY_INSIGHT_NOTIFICATION_DATE],
       hasCreatedBackup = prefs[Keys.HAS_CREATED_BACKUP] ?: false,
+      recoveredFromCorruption = (prefs[KEY_MAIN_RECOVERED_FROM_CORRUPTION] ?: false) ||
+        (devicePrefs[KEY_DEVICE_RECOVERED_FROM_CORRUPTION] ?: false),
     )
   }
 
@@ -253,6 +272,11 @@ class UserPreferencesRepository(
 
   suspend fun setLastDailyInsightNotificationDate(dateStr: String) {
     deviceDataStore.edit { it[DeviceKeys.LAST_DAILY_INSIGHT_NOTIFICATION_DATE] = dateStr }
+  }
+
+  suspend fun clearCorruptionRecoveryFlag() {
+    dataStore.edit { it.remove(KEY_MAIN_RECOVERED_FROM_CORRUPTION) }
+    deviceDataStore.edit { it.remove(KEY_DEVICE_RECOVERED_FROM_CORRUPTION) }
   }
 
   suspend fun restoreBackupPreferences(

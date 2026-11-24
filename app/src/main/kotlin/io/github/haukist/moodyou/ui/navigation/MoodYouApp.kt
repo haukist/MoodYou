@@ -212,6 +212,13 @@ fun MoodYouApp(
     }
   }
 
+  LaunchedEffect(lockState, preferences.recoveredFromCorruption) {
+    if (lockState == AppLockState.UNLOCKED && preferences.recoveredFromCorruption) {
+      snackbarHostState.showSnackbar("設定の破損を検出し初期化しました。PINや自動バックアップ設定をご確認ください。")
+      viewModel.acknowledgeCorruptionRecovery()
+    }
+  }
+
   val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
   val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 

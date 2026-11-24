@@ -578,6 +578,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { prefsRepo.setBiometricEnabled(enabled) }
   }
 
+  fun acknowledgeCorruptionRecovery() {
+    viewModelScope.launch { prefsRepo.clearCorruptionRecoveryFlag() }
+  }
+
   fun verifyPin(candidate: String): Boolean {
     val cfg = lockConfig.value ?: return false
     return AppLockPolicy.verifyPinFailClosed(candidate, cfg.pinHash, cfg.pinSalt)
