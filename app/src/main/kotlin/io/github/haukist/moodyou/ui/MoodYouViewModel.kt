@@ -41,6 +41,7 @@ import io.github.haukist.moodyou.domain.AchievementsSummary
 import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MemoriesSnapshot
 import io.github.haukist.moodyou.domain.PinSecurityHelper
+import io.github.haukist.moodyou.ui.components.clearLocalPhotoBitmapCache
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.reminder.ReminderScheduler
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
@@ -615,6 +616,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     passphrase: CharArray? = null,
   ): BackupImportSummary {
     val summary = backupManager.importBackupBytes(rawBytes, passphrase)
+    clearLocalPhotoBitmapCache()
     val enabled = repository.getEnabledReminders()
     ReminderScheduler.rescheduleAll(context, enabled)
     val current = prefsRepo.getCurrent()

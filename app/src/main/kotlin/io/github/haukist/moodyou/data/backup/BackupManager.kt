@@ -20,11 +20,13 @@ import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
 import io.github.haukist.moodyou.data.media.MediaPathValidator
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -39,6 +41,7 @@ data class BackupImportSummary(
   val scaleCount: Int = 0,
   val milestoneCount: Int = 0,
   val skippedMediaCount: Int = 0,
+  val preferencesRestored: Boolean = true,
 )
 
 class BackupManager(
@@ -234,24 +237,25 @@ class BackupManager(
     count
   }
 
-  private suspend fun exportZipToStreamInternal(outputStream: OutputStream): Int {
-    val payload = createBackupPayload()
-    val jsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-    val root = filesDir
-    ZipOutputStream(outputStream).use { zos ->
-      zos.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
-      zos.write(jsonBytes)
-      zos.closeEntry()
+  private suspend fun exportZipToStreamInternal(outputStream: OutputStream): Int =
+    MediaRestoreTransaction.processLock.withLock {
+      val payload = createBackupPayload()
+      val jsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+      val root = filesDir
+      ZipOutputStream(outputStream).use { zos ->
+        zos.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
+        zos.write(jsonBytes)
+        zos.closeEntry()
 
-      if (root != null) {
-        val rawPaths = payload.entryPhotos.map { it.relativePath } +
-          payload.entryVoiceMemos.map { it.relativePath } +
-          payload.milestones.mapNotNull { it.coverPhotoPath }
-        writeSafeMediaToZip(zos, root, rawPaths)
+        if (root != null) {
+          val rawPaths = payload.entryPhotos.map { it.relativePath } +
+            payload.entryVoiceMemos.map { it.relativePath } +
+            payload.milestones.mapNotNull { it.coverPhotoPath }
+          writeSafeMediaToZip(zos, root, rawPaths)
+        }
       }
+      payload.entries.size
     }
-    return payload.entries.size
-  }
 
   fun isEncryptedBackup(bytes: ByteArray): Boolean = BackupCrypto.isEncrypted(bytes)
 
@@ -273,40 +277,38 @@ class BackupManager(
     } else {
       rawBytes
     }
-    val jsonText = extractArchiveEntries(plainBytes, filesDir)
-    val payload = json.decodeFromString<MoodYouBackupV1>(jsonText)
-    restorePayload(payload)
+    var restoredPayload: MoodYouBackupV1? = null
+    val dbSummary = MediaRestoreTransaction.processLock.withLock {
+      MediaRestoreTransaction.execute(
+        plainBytes = plainBytes,
+        filesDir = filesDir,
+        commitDatabase = { payload ->
+          restoredPayload = payload
+          commitDatabaseTables(payload)
+        },
+      )
+    }
+    val prefsOk = restoredPayload?.let { restorePreferencesSafely(it) } ?: true
+    dbSummary.copy(preferencesRestored = prefsOk)
   }
 
   suspend fun restorePayload(payload: MoodYouBackupV1): BackupImportSummary = withContext(Dispatchers.IO) {
-    require(payload.schemaVersion in 1..3) {
-      "未対応のバックアップバージョンです: ${payload.schemaVersion}"
+    validatePayload(payload)
+    val dbSummary = MediaRestoreTransaction.processLock.withLock {
+      commitDatabaseTables(payload)
     }
-    require(payload.moodGroups.isNotEmpty() && payload.moods.isNotEmpty()) {
-      "バックアップデータに気分定義が含まれていません。"
-    }
+    val prefsOk = restorePreferencesSafely(payload)
+    dbSummary.copy(preferencesRestored = prefsOk)
+  }
 
+  private suspend fun commitDatabaseTables(payload: MoodYouBackupV1): BackupImportSummary {
     val skippedMediaCount = database.withTransaction {
       clearAllDatabaseTables()
       insertMoodsAndActivities(payload)
       insertWritingTemplatesAndScales(payload)
       insertEntriesAndAttachments(payload) + insertGoalsMilestonesReminders(payload)
     }
-
-    preferencesRepository.restoreBackupPreferences(
-      themeMode = payload.preferences.themeMode,
-      paletteId = payload.preferences.paletteId,
-      useDynamicColor = payload.preferences.useDynamicColor,
-      startOfWeek = payload.preferences.startOfWeek,
-      askAfterMidnight = payload.preferences.askAfterMidnight,
-      amoledDark = payload.preferences.amoledDark,
-      customPaletteHexes = payload.preferences.customPaletteHexes,
-      excludedMemoryMoodGroups = payload.preferences.excludedMemoryMoodGroups,
-      memoriesNotificationEnabled = payload.preferences.memoriesNotificationEnabled,
-      widgetQuickLogInstant = payload.preferences.widgetQuickLogInstant,
-    )
-
-    BackupImportSummary(
+    return BackupImportSummary(
       entryCount = payload.entries.size,
       moodCount = payload.moods.size,
       activityCount = payload.activities.size,
@@ -316,6 +318,25 @@ class BackupManager(
       skippedMediaCount = skippedMediaCount,
     )
   }
+
+  private suspend fun restorePreferencesSafely(payload: MoodYouBackupV1): Boolean =
+    try {
+      preferencesRepository.restoreBackupPreferences(
+        themeMode = payload.preferences.themeMode,
+        paletteId = payload.preferences.paletteId,
+        useDynamicColor = payload.preferences.useDynamicColor,
+        startOfWeek = payload.preferences.startOfWeek,
+        askAfterMidnight = payload.preferences.askAfterMidnight,
+        amoledDark = payload.preferences.amoledDark,
+        customPaletteHexes = payload.preferences.customPaletteHexes,
+        excludedMemoryMoodGroups = payload.preferences.excludedMemoryMoodGroups,
+        memoriesNotificationEnabled = payload.preferences.memoriesNotificationEnabled,
+        widgetQuickLogInstant = payload.preferences.widgetQuickLogInstant,
+      )
+      true
+    } catch (_: IOException) {
+      false
+    }
 
   private suspend fun clearAllDatabaseTables() {
     val entryDao = database.entryDao()
@@ -592,11 +613,17 @@ class BackupManager(
       }
     }
 
-    internal fun extractArchiveEntries(rawBytes: ByteArray, targetMediaDir: File?): String {
-      val isZip = rawBytes.size >= 4 &&
+    internal fun isZipArchive(rawBytes: ByteArray): Boolean =
+      rawBytes.size >= 4 &&
         rawBytes[0] == 0x50.toByte() &&
         rawBytes[1] == 0x4B.toByte()
-      if (!isZip) {
+
+    internal fun extractArchiveEntries(
+      rawBytes: ByteArray,
+      targetMediaDir: File?,
+      allowedPaths: Set<String>? = null,
+    ): String {
+      if (!isZipArchive(rawBytes)) {
         return rawBytes.toString(Charsets.UTF_8)
       }
       var jsonText: String? = null
@@ -619,7 +646,7 @@ class BackupManager(
           } else if (jsonText == null && isRootJsonFallback(name)) {
             jsonText = zis.readBytes().toString(Charsets.UTF_8)
           } else if (targetMediaDir != null) {
-            writeSafeMediaEntry(zis, targetMediaDir, name, seenMediaPaths)
+            writeSafeMediaEntry(zis, targetMediaDir, name, seenMediaPaths, allowedPaths)
           }
           entry = zis.nextEntry
         }
@@ -635,14 +662,31 @@ class BackupManager(
       targetMediaDir: File,
       entryName: String,
       seenMediaPaths: MutableSet<String>,
+      allowedPaths: Set<String>?,
     ) {
       val normalized = MediaPathValidator.normalizeRelativeMediaPath(entryName) ?: return
+      if (allowedPaths != null && normalized !in allowedPaths) return
       if (!seenMediaPaths.add(normalized)) return
       val outFile = MediaPathValidator.resolveSafeMediaFile(targetMediaDir, normalized) ?: return
       if (outFile.exists() && outFile.isDirectory) return
       val parent = outFile.parentFile
       if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) return
       outFile.outputStream().use { zis.copyTo(it) }
+    }
+
+    internal fun decodeAndValidatePayload(jsonText: String): MoodYouBackupV1 {
+      val payload = json.decodeFromString<MoodYouBackupV1>(jsonText)
+      validatePayload(payload)
+      return payload
+    }
+
+    internal fun validatePayload(payload: MoodYouBackupV1) {
+      require(payload.schemaVersion in 1..3) {
+        "未対応のバックアップバージョンです: ${payload.schemaVersion}"
+      }
+      require(payload.moodGroups.isNotEmpty() && payload.moods.isNotEmpty()) {
+        "バックアップデータに気分定義が含まれていません。"
+      }
     }
   }
 }

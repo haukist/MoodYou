@@ -1058,12 +1058,11 @@ private fun formatRestoreSuccessMessage(
   } else {
     "復元完了：記録 ${summary.entryCount}件 / 気分 ${summary.moodCount}件"
   }
-  val suffix = if (summary.skippedMediaCount > 0) {
-    "（不正パスのメディア ${summary.skippedMediaCount}件は除外）"
-  } else {
-    ""
+  val details = buildList {
+    if (summary.skippedMediaCount > 0) add("不正パスのメディア ${summary.skippedMediaCount}件は除外")
+    if (!summary.preferencesRestored) add("一部設定の復元に失敗")
   }
-  return base + suffix
+  return if (details.isEmpty()) base else "$base（${details.joinToString("・")}）"
 }
 
 @Composable

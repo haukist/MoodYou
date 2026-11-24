@@ -53,6 +53,10 @@ private object LocalBitmapCache {
   val cache = LruCache<String, ImageBitmap>(40)
 }
 
+fun clearLocalPhotoBitmapCache() {
+  LocalBitmapCache.cache.evictAll()
+}
+
 @Composable
 fun LocalPhotoImage(
   relativePath: String,
