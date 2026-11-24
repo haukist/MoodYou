@@ -6,6 +6,7 @@ import io.github.haukist.moodyou.data.local.entity.GoalEntity
 import io.github.haukist.moodyou.data.local.entity.MilestoneEntity
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.preferences.UserPreferences
+import io.github.haukist.moodyou.domain.PinCredentialStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,7 +57,7 @@ class AchievementsCalculatorTest {
       ),
       templates = emptyList(),
       reminders = emptyList(),
-      preferences = UserPreferences(pinHash = "h", pinSalt = "s", hasCreatedBackup = true),
+      preferences = UserPreferences(pinCredentialStatus = PinCredentialStatus.ENABLED, hasCreatedBackup = true),
       today = today,
     )
 

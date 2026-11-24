@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -67,11 +68,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.ui.MoodYouViewModel
+import io.github.haukist.moodyou.ui.components.PinEntryOutcome
+import io.github.haukist.moodyou.ui.components.PinLockActions
 import io.github.haukist.moodyou.ui.components.PinLockScreen
+import io.github.haukist.moodyou.ui.components.toPinEntryOutcome
 import io.github.haukist.moodyou.ui.screens.editor.EditorDraftStatus
 import io.github.haukist.moodyou.ui.screens.editor.EditorExternalControl
 import io.github.haukist.moodyou.ui.screens.more.DaylioImportScreen
 import io.github.haukist.moodyou.ui.screens.widgets.WidgetsScreen
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -328,10 +333,13 @@ fun MoodYouApp(
 
   AppLockGate(
     lockState = lockState,
-    biometricEnabled = preferences.biometricEnabled,
-    onBiometricClick = onRequestBiometricPrompt,
-    onPinEntered = viewModel::verifyAndUnlockPin,
-    onRetryInit = viewModel::retryInitialization,
+    lockoutDeadlineFlow = viewModel.pinLockoutDeadlineElapsedMillis,
+    callbacks = AppLockCallbacks(
+      onBiometricClick = if (preferences.biometricEnabled) onRequestBiometricPrompt else null,
+      onPinEntered = { pin -> viewModel.verifyAndUnlockPin(pin).toPinEntryOutcome() },
+      onRetryInit = viewModel::retryInitialization,
+      lockStatusErrorFlow = viewModel.lockStatusError,
+    ),
   ) {
     // EntryEditorScreen registers its own BackHandler to guard unsaved drafts.
     when {
@@ -664,13 +672,27 @@ fun MoodYouApp(
   }
 }
 
+@Immutable
+private data class AppLockCallbacks(
+  val onBiometricClick: (() -> Unit)?,
+  val onPinEntered: suspend (String) -> PinEntryOutcome,
+  val onRetryInit: () -> Unit,
+  val lockStatusErrorFlow: StateFlow<String?>,
+)
+
+@Immutable
+private data class LockStatusActions(
+  val primaryLabel: String,
+  val onPrimary: () -> Unit,
+  val secondaryLabel: String? = null,
+  val onSecondary: (() -> Unit)? = null,
+)
+
 @Composable
 private fun AppLockGate(
   lockState: AppLockState,
-  biometricEnabled: Boolean,
-  onBiometricClick: () -> Unit,
-  onPinEntered: (String) -> Boolean,
-  onRetryInit: () -> Unit,
+  lockoutDeadlineFlow: StateFlow<Long>,
+  callbacks: AppLockCallbacks,
   content: @Composable () -> Unit,
 ) {
   val saveableStateHolder = rememberSaveableStateHolder()
@@ -682,38 +704,112 @@ private fun AppLockGate(
       ) {}
     }
     AppLockState.LOCKED -> {
+      val lockoutDeadlineElapsedMs by lockoutDeadlineFlow.collectAsStateWithLifecycle()
       PinLockScreen(
-        showBiometricButton = biometricEnabled,
-        onBiometricClick = onBiometricClick,
-        onPinEntered = onPinEntered,
+        actions = PinLockActions(
+          onPinEntered = callbacks.onPinEntered,
+          onBiometricClick = callbacks.onBiometricClick,
+        ),
+        lockoutDeadlineElapsedMs = lockoutDeadlineElapsedMs,
       )
     }
     AppLockState.ERROR -> {
-      Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-      ) {
-        Column(
-          modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.Center,
-        ) {
-          Text(
-            text = "データの読み込みに失敗しました",
-            style = MaterialTheme.typography.titleMedium,
-          )
-          Spacer(Modifier.height(12.dp))
-          Button(onClick = onRetryInit) {
-            Text("再試行")
-          }
-        }
+      LockStatusScreen(
+        title = "データの読み込みに失敗しました",
+        body = null,
+        errorDetailFlow = callbacks.lockStatusErrorFlow,
+        actions = LockStatusActions(
+          primaryLabel = "再試行",
+          onPrimary = callbacks.onRetryInit,
+        ),
+      )
+    }
+    AppLockState.CREDENTIALS_CORRUPTED -> {
+      val onBiometric = callbacks.onBiometricClick
+      val body = if (onBiometric != null) {
+        "セキュリティ保護のためロックを維持しています。生体認証でPINをリセットできます。"
+      } else {
+        "セキュリティ保護のためロックを維持しています。再確認で解消しない場合は、端末の設定からアプリデータを消去してください（消去すると端末内のデータは初期化されます）。"
       }
+      val actions = if (onBiometric != null) {
+        LockStatusActions(
+          primaryLabel = "生体認証でPINをリセット",
+          onPrimary = onBiometric,
+          secondaryLabel = "再確認",
+          onSecondary = callbacks.onRetryInit,
+        )
+      } else {
+        LockStatusActions(
+          primaryLabel = "再確認",
+          onPrimary = callbacks.onRetryInit,
+        )
+      }
+      LockStatusScreen(
+        title = "PIN設定に不整合が検出されました",
+        body = body,
+        errorDetailFlow = callbacks.lockStatusErrorFlow,
+        actions = actions,
+      )
     }
     AppLockState.UNLOCKED -> {
       saveableStateHolder.SaveableStateProvider("main") {
         content()
+      }
+    }
+  }
+}
+
+@Composable
+private fun LockStatusScreen(
+  title: String,
+  body: String?,
+  errorDetailFlow: StateFlow<String?>,
+  actions: LockStatusActions,
+) {
+  val errorDetail by errorDetailFlow.collectAsStateWithLifecycle()
+  Surface(
+    modifier = Modifier.fillMaxSize(),
+    color = MaterialTheme.colorScheme.background,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(32.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+      )
+      if (body != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+          text = body,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      val errorMsg = errorDetail
+      if (!errorMsg.isNullOrBlank()) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+          text = errorMsg,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+      Spacer(Modifier.height(16.dp))
+      Button(onClick = actions.onPrimary) {
+        Text(actions.primaryLabel)
+      }
+      val secondaryLabel = actions.secondaryLabel
+      val onSecondary = actions.onSecondary
+      if (secondaryLabel != null && onSecondary != null) {
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onSecondary) {
+          Text(secondaryLabel)
+        }
       }
     }
   }

@@ -44,8 +44,10 @@ import io.github.haukist.moodyou.domain.AppLockPolicy
 import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MemoriesSnapshot
-import io.github.haukist.moodyou.domain.PinLockConfig
+import io.github.haukist.moodyou.domain.PinCredentialStatus
+import io.github.haukist.moodyou.domain.PinRemovalResult
 import io.github.haukist.moodyou.domain.PinSecurityHelper
+import io.github.haukist.moodyou.domain.PinVerificationResult
 import io.github.haukist.moodyou.ui.components.clearLocalPhotoBitmapCache
 import io.github.haukist.moodyou.ui.screens.editor.EditorSaveState
 import io.github.haukist.moodyou.ui.screens.editor.EntrySaveRequest
@@ -58,6 +60,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,7 +69,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -74,6 +79,7 @@ import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MoodYouViewModel(application: Application) : AndroidViewModel(application) {
@@ -95,10 +101,29 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
 
-  private val lockConfig: StateFlow<PinLockConfig?> = prefsRepo.preferences
-    .map { PinLockConfig(it.isPinLockEnabled, it.pinHash, it.pinSalt) }
+  @Volatile private var lastKnownPinEnabled: Boolean? = null
+  private val lockEpoch = AtomicLong(0L)
+
+  private val _lockStatusError = MutableStateFlow<String?>(null)
+  val lockStatusError: StateFlow<String?> = _lockStatusError.asStateFlow()
+
+  private val pinStatusUpdates: StateFlow<PinCredentialStatus?> = prefsRepo.pinLockConfigUpdates
+    .map { it?.status }
     .distinctUntilChanged()
     .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+  /**
+   * Monotonic elapsed-realtime deadline (`0L` when not locked out), computed off the main thread
+   * using the shared application clock and retaining the prior deadline across transient I/O errors.
+   */
+  val pinLockoutDeadlineElapsedMillis: StateFlow<Long> = prefsRepo.pinLockoutState
+    .map { state -> state?.let { AppLockPolicy.lockoutDeadlineElapsed(it, app.lockClockProvider()) } }
+    .flowOn(Dispatchers.Default)
+    .scan(0L) { previous, updated -> updated ?: previous }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+  private val pinAuthenticator = app.pinAuthenticator
 
   val moodGroups: StateFlow<List<MoodGroupEntity>> = repository.observeMoodGroups()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -196,9 +221,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   init {
     viewModelScope.launch {
-      lockConfig.collect { cfg ->
-        if (cfg != null) {
-          _lockState.update { AppLockPolicy.onPinConfigChanged(it, cfg) }
+      pinStatusUpdates.collect { status ->
+        if (status != null) {
+          lastKnownPinEnabled = status != PinCredentialStatus.DISABLED
+          _lockState.update { AppLockPolicy.onPinStatusChanged(it, status) }
         }
       }
     }
@@ -206,7 +232,9 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun retryInitialization() {
-    if (_lockState.value == AppLockState.ERROR) {
+    val current = _lockState.value
+    if (current == AppLockState.ERROR || current == AppLockState.CREDENTIALS_CORRUPTED) {
+      _lockStatusError.value = null
       _lockState.value = AppLockState.LOADING
       initializeApp()
     }
@@ -215,8 +243,15 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   private fun initializeApp() {
     viewModelScope.launch {
       try {
+        // Strict credential read before general preferences ensures storage errors fail closed.
+        val initialCreds = prefsRepo.readPinCredentialsStrict()
+        lastKnownPinEnabled = initialCreds.status != PinCredentialStatus.DISABLED
+        _lockStatusError.value = null
+        _lockState.value = AppLockPolicy.resolveInitialLockState(initialCreds.status)
+        if (initialCreds.status == PinCredentialStatus.ENABLED) {
+          pinAuthenticator.reanchorLockoutIfBootChanged()
+        }
         val initialPrefs = prefsRepo.preferences.first()
-        _lockState.value = AppLockPolicy.resolveInitialLockState(initialPrefs.isPinLockEnabled)
         repository.ensureInitialized()
         _isReady.value = true
         val enabled = repository.getEnabledReminders()
@@ -629,20 +664,84 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { prefsRepo.setAskAfterMidnight(enabled) }
   }
 
-  fun setPin(pin: String) {
-    val salt = PinSecurityHelper.generateSalt()
-    val hash = PinSecurityHelper.hashPin(pin, salt)
-    viewModelScope.launch {
-      prefsRepo.setPin(hash, salt)
+  // Detach from caller coroutine scope so dismissing a dialog or composition mid-hash/save
+  // never aborts PIN verification or persistence in flight.
+  private suspend fun <T> runDetached(block: suspend () -> T): T =
+    viewModelScope.async { block() }.await()
+
+  private suspend fun <T> runDetachedResult(block: suspend () -> T): Result<T> =
+    runDetached {
+      try {
+        Result.success(block())
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w("MoodYouViewModel", "PIN operation failed", e)
+        Result.failure(e)
+      }
+    }
+
+  private suspend fun refreshWidgetsBestEffort(contextTag: String) {
+    try {
       MoodYouWidgetUpdater.refreshAll(app)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w("MoodYouViewModel", "Failed to refresh widgets $contextTag", e)
     }
   }
 
-  fun clearPin() {
-    viewModelScope.launch {
-      prefsRepo.clearPin()
-      _lockState.value = AppLockState.UNLOCKED
-      MoodYouWidgetUpdater.refreshAll(app)
+  suspend fun setPin(pin: String): Result<Unit> = runDetachedResult {
+    require(AppLockPolicy.isValidPinFormat(pin)) { "PIN must be 4 digits" }
+    val salt = PinSecurityHelper.generateSalt()
+    val hash = withContext(Dispatchers.Default) {
+      PinSecurityHelper.hashPin(pin, salt)
+    }
+    prefsRepo.setPin(hash, salt)
+    lastKnownPinEnabled = true
+    refreshWidgetsBestEffort("after PIN update")
+  }
+
+  private suspend fun clearPinInternal(): Result<Unit> = runDetachedResult {
+    prefsRepo.clearPin()
+    onCredentialsConfirmedDisabled()
+    refreshWidgetsBestEffort("after PIN clear")
+  }
+
+  private fun onCredentialsConfirmedDisabled() {
+    lastKnownPinEnabled = false
+    _lockState.update { state ->
+      if (state == AppLockState.CREDENTIALS_CORRUPTED) {
+        AppLockState.UNLOCKED
+      } else {
+        AppLockPolicy.onPinStatusChanged(state, PinCredentialStatus.DISABLED)
+      }
+    }
+  }
+
+  /**
+   * Verifies the current PIN for settings removal (without rehashing credentials about to be
+   * deleted) and atomically clears the PIN inside [viewModelScope] so dismissing the dialog
+   * cannot split verification from removal.
+   */
+  suspend fun verifyAndClearPin(candidate: String): PinRemovalResult = runDetached {
+    when (val result = pinAuthenticator.verify(candidate, allowRehash = false)) {
+      PinVerificationResult.Success -> {
+        if (clearPinInternal().isSuccess) PinRemovalResult.Removed else PinRemovalResult.SaveFailed
+      }
+      PinVerificationResult.Unavailable -> {
+        onCredentialsConfirmedDisabled()
+        PinRemovalResult.AlreadyOff
+      }
+      PinVerificationResult.CredentialsCorrupted -> {
+        _lockState.value = AppLockState.CREDENTIALS_CORRUPTED
+        PinRemovalResult.VerificationFailed(result)
+      }
+      is PinVerificationResult.Invalid,
+      is PinVerificationResult.LockedOut,
+      PinVerificationResult.Stale,
+      PinVerificationResult.Error,
+      -> PinRemovalResult.VerificationFailed(result)
     }
   }
 
@@ -654,26 +753,77 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { prefsRepo.clearCorruptionRecoveryFlag() }
   }
 
-  fun verifyPin(candidate: String): Boolean {
-    val cfg = lockConfig.value ?: return false
-    return AppLockPolicy.verifyPinFailClosed(candidate, cfg.pinHash, cfg.pinSalt)
-  }
-
-  fun verifyAndUnlockPin(candidate: String): Boolean {
-    val ok = verifyPin(candidate)
-    if (ok) {
-      _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
+  /**
+   * Verifies the lock-screen PIN (with non-blocking post-unlock PBKDF2 rehash) on [viewModelScope]
+   * so leaving composition never cancels an in-flight failure increment.
+   */
+  suspend fun verifyAndUnlockPin(candidate: String): PinVerificationResult = runDetached {
+    val startEpoch = lockEpoch.get()
+    val result = pinAuthenticator.verify(candidate, allowRehash = true)
+    when (result) {
+      PinVerificationResult.Success -> {
+        if (startEpoch == lockEpoch.get()) {
+          _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
+          PinVerificationResult.Success
+        } else {
+          PinVerificationResult.Stale
+        }
+      }
+      PinVerificationResult.Unavailable -> {
+        onCredentialsConfirmedDisabled()
+        result
+      }
+      PinVerificationResult.CredentialsCorrupted -> {
+        _lockState.value = AppLockState.CREDENTIALS_CORRUPTED
+        result
+      }
+      is PinVerificationResult.Invalid,
+      is PinVerificationResult.LockedOut,
+      PinVerificationResult.Stale,
+      PinVerificationResult.Error,
+      -> result
     }
-    return ok
   }
 
   fun unlockWithBiometrics() {
+    if (_lockState.value == AppLockState.CREDENTIALS_CORRUPTED) {
+      viewModelScope.launch {
+        val biometricAllowed = try {
+          prefsRepo.getCurrent().biometricEnabled
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          false
+        }
+        if (!biometricAllowed) {
+          _lockStatusError.value = "生体認証が無効のためPINをリセットできません"
+          return@launch
+        }
+        if (clearPinInternal().isSuccess) {
+          _lockStatusError.value = null
+        } else {
+          _lockStatusError.value = "PINのリセットに失敗しました。もう一度お試しください"
+        }
+      }
+      return
+    }
+    viewModelScope.launch { pinAuthenticator.onExternalAuthSuccess() }
     _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
   }
 
   fun lockIfPinEnabled() {
-    val enabled = lockConfig.value?.isPinLockEnabled ?: return
-    _lockState.update { AppLockPolicy.nextStateOnBackground(it, enabled) }
+    val resolvedStatus = when (val status = pinStatusUpdates.value) {
+      null -> when (lastKnownPinEnabled) {
+        true -> PinCredentialStatus.ENABLED
+        false -> PinCredentialStatus.DISABLED
+        null -> return
+      }
+      else -> status
+    }
+    if (resolvedStatus != PinCredentialStatus.DISABLED) {
+      lockEpoch.incrementAndGet()
+    }
+    _lockState.update { AppLockPolicy.nextStateOnBackground(it, resolvedStatus) }
   }
 
   // SAF Auto-Backup

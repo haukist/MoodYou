@@ -1,17 +1,59 @@
 package io.github.haukist.moodyou
 
 import android.app.Application
+import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
 import io.github.haukist.moodyou.data.backup.BackupManager
 import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MoodYouRepository
+import io.github.haukist.moodyou.domain.LockClockReading
+import io.github.haukist.moodyou.domain.PinAuthenticator
+import io.github.haukist.moodyou.domain.PinRehashPolicy
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+internal fun readAndroidLockClock(context: Context): LockClockReading {
+  val bootCount = runCatching {
+    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+  }.getOrDefault(-1)
+  return LockClockReading(
+    wallClockMillis = System.currentTimeMillis(),
+    elapsedRealtimeMillis = SystemClock.elapsedRealtime(),
+    bootCount = bootCount,
+  )
+}
 
 class MoodYouApplication : Application() {
+  val applicationScope: CoroutineScope by lazy {
+    val handler = CoroutineExceptionHandler { _, throwable ->
+      Log.e("MoodYouApplication", "Uncaught applicationScope error", throwable)
+    }
+    CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
+  }
   val database: MoodYouDatabase by lazy { MoodYouDatabase.getInstance(this) }
-  val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
+  val preferencesRepository: UserPreferencesRepository by lazy {
+    UserPreferencesRepository(
+      context = this,
+      onBestEffortFailure = { msg, err -> Log.w("UserPreferencesRepo", msg, err) },
+    )
+  }
+  val lockClockProvider: () -> LockClockReading = { readAndroidLockClock(this) }
+  val pinAuthenticator: PinAuthenticator by lazy {
+    PinAuthenticator(
+      store = preferencesRepository,
+      clock = lockClockProvider,
+      rehashPolicy = PinRehashPolicy(scope = applicationScope, computeDispatcher = Dispatchers.Default),
+      onFailure = { msg, err -> Log.w("PinAuthenticator", msg, err) },
+    )
+  }
   val repository: MoodYouRepository by lazy { MoodYouRepository(database) }
   val backupManager: BackupManager by lazy {
     BackupManager(database, preferencesRepository, filesDir)

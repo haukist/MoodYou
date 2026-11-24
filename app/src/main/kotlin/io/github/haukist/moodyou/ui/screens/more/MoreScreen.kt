@@ -73,6 +73,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.SafBackupResult
 import io.github.haukist.moodyou.data.preferences.AutoBackupFrequency
@@ -99,10 +101,15 @@ import io.github.haukist.moodyou.data.preferences.MoodPaletteId
 import io.github.haukist.moodyou.data.preferences.ThemeMode
 import io.github.haukist.moodyou.data.preferences.UserPreferences
 import io.github.haukist.moodyou.data.preferences.WeekStartDay
+import io.github.haukist.moodyou.domain.PinRemovalResult
+import io.github.haukist.moodyou.ui.components.PinEntryOutcome
+import io.github.haukist.moodyou.ui.components.PinLockActions
 import io.github.haukist.moodyou.ui.components.PinLockScreen
+import io.github.haukist.moodyou.ui.components.toPinEntryOutcome
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
 import io.github.haukist.moodyou.ui.theme.springPressScale
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.OutputStream
@@ -110,6 +117,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+@Immutable
+data class PinSettingsBindings(
+  val onSetPin: suspend (String) -> Result<Unit>,
+  val onVerifyAndClearPin: suspend (String) -> PinRemovalResult,
+  val pinLockoutDeadlineFlow: StateFlow<Long>,
+)
 
 private enum class PinSetupStage {
   NONE,
@@ -138,9 +152,7 @@ fun MoreScreen(
   onDynamicColorChange: (Boolean) -> Unit,
   onStartOfWeekChange: (WeekStartDay) -> Unit,
   onAskAfterMidnightChange: (Boolean) -> Unit,
-  onSetPin: (String) -> Unit,
-  onClearPin: () -> Unit,
-  onVerifyPin: (String) -> Boolean,
+  pinBindings: PinSettingsBindings,
   onBiometricChange: (Boolean) -> Unit,
   onExportBackupZip: suspend (OutputStream) -> Int,
   onImportBackup: suspend (InputStream) -> BackupImportSummary,
@@ -912,17 +924,12 @@ fun MoreScreen(
 
   if (pinStage != PinSetupStage.NONE) {
     PinSetupDialog(
-      stage = pinStage,
-      pendingNewPin = pendingNewPin,
-      onStageChange = { pinStage = it },
-      onPendingPinChange = { pendingNewPin = it },
-      onReset = {
-        pendingNewPin = ""
-        pinStage = PinSetupStage.NONE
+      dialogState = PinSetupDialogState(stage = pinStage, pendingNewPin = pendingNewPin),
+      onDialogStateChange = { updated ->
+        pinStage = updated.stage
+        pendingNewPin = updated.pendingNewPin
       },
-      onVerifyPin = onVerifyPin,
-      onSetPin = onSetPin,
-      onClearPin = onClearPin,
+      bindings = pinBindings,
       onShowMessage = onShowMessage,
     )
   }
@@ -1017,70 +1024,91 @@ fun MoreScreen(
   }
 }
 
+@Immutable
+private data class PinSetupDialogState(
+  val stage: PinSetupStage = PinSetupStage.NONE,
+  val pendingNewPin: String = "",
+)
+
 @Composable
 private fun PinSetupDialog(
-  stage: PinSetupStage,
-  pendingNewPin: String,
-  onStageChange: (PinSetupStage) -> Unit,
-  onPendingPinChange: (String) -> Unit,
-  onReset: () -> Unit,
-  onVerifyPin: (String) -> Boolean,
-  onSetPin: (String) -> Unit,
-  onClearPin: () -> Unit,
+  dialogState: PinSetupDialogState,
+  onDialogStateChange: (PinSetupDialogState) -> Unit,
+  bindings: PinSettingsBindings,
   onShowMessage: (String) -> Unit,
 ) {
+  val reset = { onDialogStateChange(PinSetupDialogState()) }
   Dialog(
-    onDismissRequest = onReset,
+    onDismissRequest = reset,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
       decorFitsSystemWindows = false,
       securePolicy = SecureFlagPolicy.SecureOn,
     ),
   ) {
-    when (stage) {
+    when (dialogState.stage) {
       PinSetupStage.NONE -> Unit
       PinSetupStage.VERIFY_FOR_REMOVE -> {
+        val lockoutDeadlineElapsedMs by bindings.pinLockoutDeadlineFlow.collectAsStateWithLifecycle()
         PinLockScreen(
           title = "現在のPINを入力",
           subtitle = "PINロックを解除するために現在の4桁を入力してください",
-          onPinEntered = { candidate ->
-            val ok = onVerifyPin(candidate)
-            if (ok) {
-              onClearPin()
-              onReset()
-              onShowMessage("PINロックをオフにしました")
-            }
-            ok
-          },
-          onCancel = onReset,
+          lockoutDeadlineElapsedMs = lockoutDeadlineElapsedMs,
+          actions = PinLockActions(
+            onPinEntered = { candidate ->
+              when (val outcome = bindings.onVerifyAndClearPin(candidate)) {
+                PinRemovalResult.Removed -> {
+                  reset()
+                  onShowMessage("PINロックをオフにしました")
+                  PinEntryOutcome.Accepted
+                }
+                PinRemovalResult.AlreadyOff -> {
+                  reset()
+                  onShowMessage("PINロックはすでにオフです")
+                  PinEntryOutcome.Accepted
+                }
+                PinRemovalResult.SaveFailed -> PinEntryOutcome.Rejected("PINの解除を保存できませんでした")
+                is PinRemovalResult.VerificationFailed -> outcome.result.toPinEntryOutcome()
+              }
+            },
+            onCancel = reset,
+          ),
         )
       }
       PinSetupStage.ENTER_NEW -> {
         PinLockScreen(
           title = "新しいPINを設定",
           subtitle = "4桁の数字を入力してください",
-          onPinEntered = { entered ->
-            onPendingPinChange(entered)
-            onStageChange(PinSetupStage.CONFIRM_NEW)
-            true
-          },
-          onCancel = onReset,
+          actions = PinLockActions(
+            onPinEntered = { entered ->
+              onDialogStateChange(PinSetupDialogState(PinSetupStage.CONFIRM_NEW, entered))
+              PinEntryOutcome.Accepted
+            },
+            onCancel = reset,
+          ),
         )
       }
       PinSetupStage.CONFIRM_NEW -> {
         PinLockScreen(
           title = "PINを再入力して確認",
           subtitle = "もう一度同じ4桁を入力してください",
-          onPinEntered = { confirmed ->
-            val matched = confirmed == pendingNewPin
-            if (matched) {
-              onSetPin(confirmed)
-              onReset()
-              onShowMessage("PINロックを有効にしました")
-            }
-            matched
-          },
-          onCancel = onReset,
+          actions = PinLockActions(
+            onPinEntered = { confirmed ->
+              if (confirmed != dialogState.pendingNewPin) {
+                PinEntryOutcome.Rejected("PINが一致しません")
+              } else {
+                bindings.onSetPin(confirmed).fold(
+                  onSuccess = {
+                    reset()
+                    onShowMessage("PINロックを有効にしました")
+                    PinEntryOutcome.Accepted
+                  },
+                  onFailure = { PinEntryOutcome.Rejected("PINを保存できませんでした") },
+                )
+              }
+            },
+            onCancel = reset,
+          ),
         )
       }
     }

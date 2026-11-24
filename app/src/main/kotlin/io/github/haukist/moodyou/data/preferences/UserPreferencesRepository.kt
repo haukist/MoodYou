@@ -3,18 +3,31 @@ package io.github.haukist.moodyou.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.haukist.moodyou.domain.AppLockPolicy
+import io.github.haukist.moodyou.domain.LockClockReading
+import io.github.haukist.moodyou.domain.PinAuthStore
+import io.github.haukist.moodyou.domain.PinCredentialStatus
+import io.github.haukist.moodyou.domain.PinLockConfig
+import io.github.haukist.moodyou.domain.PinLockoutState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 
 internal val KEY_MAIN_RECOVERED_FROM_CORRUPTION = booleanPreferencesKey("recovered_from_corruption")
@@ -70,6 +83,14 @@ enum class AutoBackupFrequency(val displayName: String) {
   WEEKLY("毎週"),
 }
 
+data class AutoBackupEncryptionConfig(
+  val enabled: Boolean,
+  val encryptedPassphrase: String?,
+) {
+  override fun toString(): String =
+    "AutoBackupEncryptionConfig(enabled=$enabled, hasPassphrase=${!encryptedPassphrase.isNullOrBlank()})"
+}
+
 data class UserPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val paletteId: MoodPaletteId = MoodPaletteId.FRESH_MINT,
@@ -78,8 +99,7 @@ data class UserPreferences(
   val customPaletteHexes: List<Long> = DEFAULT_CUSTOM_PALETTE_HEXES,
   val startOfWeek: WeekStartDay = WeekStartDay.SUNDAY,
   val askAfterMidnight: Boolean = true,
-  val pinHash: String? = null,
-  val pinSalt: String? = null,
+  val pinCredentialStatus: PinCredentialStatus = PinCredentialStatus.DISABLED,
   val biometricEnabled: Boolean = false,
   val excludedMemoryMoodGroups: Set<Int> = emptySet(),
   val memoriesNotificationEnabled: Boolean = false,
@@ -87,22 +107,28 @@ data class UserPreferences(
   val autoBackupFolderUri: String? = null,
   val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.OFF,
   val autoBackupEncryptEnabled: Boolean = false,
-  val autoBackupEncryptedPassphrase: String? = null,
+  val hasAutoBackupPassphrase: Boolean = false,
   val lastAutoBackupUtc: Long? = null,
   val lastAutoBackupStatus: String? = null,
   val lastDailyInsightNotificationDate: String? = null,
   val hasCreatedBackup: Boolean = false,
   val recoveredFromCorruption: Boolean = false,
 ) {
-  val isPinLockEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
+  /** Fail-closed PIN flag: returns `false` ONLY when confirmed [PinCredentialStatus.DISABLED]. */
+  val isPinLockEnabled: Boolean
+    get() = pinCredentialStatus != PinCredentialStatus.DISABLED
 }
 
 class UserPreferencesRepository(
   private val dataStore: DataStore<Preferences>,
   private val deviceDataStore: DataStore<Preferences> = dataStore,
-) {
+  private val onBestEffortFailure: (String, Throwable) -> Unit = { _, _ -> },
+) : PinAuthStore {
 
-  constructor(context: Context) : this(context.moodYouDataStore, context.moodYouDeviceDataStore)
+  constructor(
+    context: Context,
+    onBestEffortFailure: (String, Throwable) -> Unit = { _, _ -> },
+  ) : this(context.moodYouDataStore, context.moodYouDeviceDataStore, onBestEffortFailure)
 
   private object Keys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -129,17 +155,80 @@ class UserPreferencesRepository(
     val LAST_AUTO_BACKUP_UTC = longPreferencesKey("last_auto_backup_utc")
     val LAST_AUTO_BACKUP_STATUS = stringPreferencesKey("last_auto_backup_status")
     val LAST_DAILY_INSIGHT_NOTIFICATION_DATE = stringPreferencesKey("last_daily_insight_notification_date")
+    val PIN_FAILED_ATTEMPTS = intPreferencesKey("pin_failed_attempts")
+    val PIN_LOCKOUT_UNTIL_UTC = longPreferencesKey("pin_lockout_until_utc")
+    val PIN_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("pin_lockout_until_elapsed_ms")
+    val PIN_LOCKOUT_BOOT_COUNT = intPreferencesKey("pin_lockout_boot_count")
   }
 
-  private fun safeData(store: DataStore<Preferences>): Flow<Preferences> =
-    store.data.catch { e ->
-      if (e is IOException) emit(emptyPreferences()) else throw e
-    }
+  private fun mapLockoutState(devicePrefs: Preferences): PinLockoutState = PinLockoutState(
+    failedAttempts = (devicePrefs[DeviceKeys.PIN_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+    lockoutUntilEpochMillis = (devicePrefs[DeviceKeys.PIN_LOCKOUT_UNTIL_UTC] ?: 0L).coerceAtLeast(0L),
+    lockoutUntilElapsedMillis = (devicePrefs[DeviceKeys.PIN_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L).coerceAtLeast(0L),
+    lockoutBootCount = devicePrefs[DeviceKeys.PIN_LOCKOUT_BOOT_COUNT] ?: -1,
+  )
+
+  private fun writeLockoutState(prefs: MutablePreferences, state: PinLockoutState) {
+    prefs[DeviceKeys.PIN_FAILED_ATTEMPTS] = state.failedAttempts.coerceAtLeast(0)
+    prefs[DeviceKeys.PIN_LOCKOUT_UNTIL_UTC] = state.lockoutUntilEpochMillis.coerceAtLeast(0L)
+    prefs[DeviceKeys.PIN_LOCKOUT_UNTIL_ELAPSED_MS] = state.lockoutUntilElapsedMillis.coerceAtLeast(0L)
+    prefs[DeviceKeys.PIN_LOCKOUT_BOOT_COUNT] = state.lockoutBootCount
+  }
+
+  private fun Preferences.toPinLockConfig(): PinLockConfig =
+    PinLockConfig(this[Keys.PIN_HASH], this[Keys.PIN_SALT])
+
+  private fun <T> Flow<Preferences>.mapWithIoRetry(
+    fallbackOnIoError: T,
+    streamName: String,
+    transform: (Preferences) -> T,
+  ): Flow<T> = flow {
+    var consecutiveFailures = 0
+    emitAll(
+      map { prefs ->
+        consecutiveFailures = 0
+        transform(prefs)
+      }.retryWhen { cause, _ ->
+        if (cause !is IOException) return@retryWhen false
+        onBestEffortFailure("Transient DataStore error reading $streamName", cause)
+        emit(fallbackOnIoError)
+        val shift = consecutiveFailures.coerceIn(0, 5)
+        consecutiveFailures++
+        delay(500L shl shift) // 500ms .. max 16_000ms
+        true
+      },
+    )
+  }
+
+  /**
+   * Emits confirmed PIN configuration changes and `null` on [IOException] while retrying with
+   * exponential backoff (up to 16s) so observers stay fail-closed and recover once readable.
+   */
+  val pinLockConfigUpdates: Flow<PinLockConfig?> = dataStore.data.mapWithIoRetry(
+    fallbackOnIoError = null,
+    streamName = "pinLockConfigUpdates",
+  ) { it.toPinLockConfig() }
+
+  val pinLockoutState: Flow<PinLockoutState?> = deviceDataStore.data.mapWithIoRetry(
+    fallbackOnIoError = null,
+    streamName = "pinLockoutState",
+    transform = ::mapLockoutState,
+  )
 
   val preferences: Flow<UserPreferences> = combine(
-    safeData(dataStore),
-    safeData(deviceDataStore),
-  ) { prefs, devicePrefs ->
+    dataStore.data.mapWithIoRetry<Preferences?>(
+      fallbackOnIoError = null,
+      streamName = "mainPreferences",
+    ) { it },
+    deviceDataStore.data.mapWithIoRetry<Preferences?>(
+      fallbackOnIoError = null,
+      streamName = "devicePreferences",
+    ) { it },
+  ) { mainPrefsOrNull, devicePrefsOrNull ->
+    val prefs = mainPrefsOrNull ?: emptyPreferences()
+    val devicePrefs = devicePrefsOrNull ?: emptyPreferences()
+    val pinStatus = mainPrefsOrNull?.toPinLockConfig()?.status ?: PinCredentialStatus.UNKNOWN
+    val hasPassphrase = !devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPTED_PASSPHRASE].isNullOrBlank()
     UserPreferences(
       themeMode = enumValueOrDefault(prefs[Keys.THEME_MODE], ThemeMode.SYSTEM),
       paletteId = enumValueOrDefault(prefs[Keys.PALETTE_ID], MoodPaletteId.FRESH_MINT),
@@ -148,8 +237,7 @@ class UserPreferencesRepository(
       customPaletteHexes = decodePaletteHexes(prefs[Keys.CUSTOM_PALETTE_HEXES]),
       startOfWeek = enumValueOrDefault(prefs[Keys.START_OF_WEEK], WeekStartDay.SUNDAY),
       askAfterMidnight = prefs[Keys.ASK_AFTER_MIDNIGHT] ?: true,
-      pinHash = prefs[Keys.PIN_HASH],
-      pinSalt = prefs[Keys.PIN_SALT],
+      pinCredentialStatus = pinStatus,
       biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
       excludedMemoryMoodGroups = decodeExcludedMoodGroups(prefs[Keys.EXCLUDED_MEMORY_MOOD_GROUPS]),
       memoriesNotificationEnabled = prefs[Keys.MEMORIES_NOTIFICATION_ENABLED] ?: false,
@@ -157,7 +245,7 @@ class UserPreferencesRepository(
       autoBackupFolderUri = devicePrefs[DeviceKeys.AUTO_BACKUP_FOLDER_URI],
       autoBackupFrequency = enumValueOrDefault(devicePrefs[DeviceKeys.AUTO_BACKUP_FREQUENCY], AutoBackupFrequency.OFF),
       autoBackupEncryptEnabled = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPT_ENABLED] ?: false,
-      autoBackupEncryptedPassphrase = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPTED_PASSPHRASE],
+      hasAutoBackupPassphrase = hasPassphrase,
       lastAutoBackupUtc = devicePrefs[DeviceKeys.LAST_AUTO_BACKUP_UTC],
       lastAutoBackupStatus = devicePrefs[DeviceKeys.LAST_AUTO_BACKUP_STATUS],
       lastDailyInsightNotificationDate = devicePrefs[DeviceKeys.LAST_DAILY_INSIGHT_NOTIFICATION_DATE],
@@ -168,6 +256,69 @@ class UserPreferencesRepository(
   }
 
   suspend fun getCurrent(): UserPreferences = preferences.first()
+
+  /**
+   * Reads auto-backup encryption settings without catching [IOException] so SAF backups fail
+   * closed instead of writing unencrypted archives on transient storage read errors.
+   */
+  suspend fun getAutoBackupEncryptionConfigStrict(): AutoBackupEncryptionConfig {
+    val devicePrefs = deviceDataStore.data.first()
+    return AutoBackupEncryptionConfig(
+      enabled = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPT_ENABLED] ?: false,
+      encryptedPassphrase = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPTED_PASSPHRASE],
+    )
+  }
+
+  // Strict security reads do NOT catch IOException so storage errors fail closed into Error.
+  override suspend fun readPinCredentialsStrict(): PinLockConfig =
+    dataStore.data.first().toPinLockConfig()
+
+  override suspend fun readPinLockoutStrict(): PinLockoutState =
+    mapLockoutState(deviceDataStore.data.first())
+
+  override suspend fun incrementPinFailure(clock: LockClockReading): PinLockoutState =
+    mapLockoutState(
+      deviceDataStore.updateData { prefs ->
+        val next = AppLockPolicy.nextLockoutOnFailure(mapLockoutState(prefs), clock)
+        prefs.toMutablePreferences().apply { writeLockoutState(this, next) }
+      },
+    )
+
+  override suspend fun reanchorPinLockout(clock: LockClockReading): PinLockoutState =
+    mapLockoutState(
+      deviceDataStore.updateData { prefs ->
+        val current = mapLockoutState(prefs)
+        if (!AppLockPolicy.needsBootReanchor(current, clock)) return@updateData prefs
+        val next = AppLockPolicy.reanchorToClock(current, clock)
+        prefs.toMutablePreferences().apply { writeLockoutState(this, next) }
+      },
+    )
+
+  override suspend fun clearPinLockout() {
+    deviceDataStore.edit {
+      it.remove(DeviceKeys.PIN_FAILED_ATTEMPTS)
+      it.remove(DeviceKeys.PIN_LOCKOUT_UNTIL_UTC)
+      it.remove(DeviceKeys.PIN_LOCKOUT_UNTIL_ELAPSED_MS)
+      it.remove(DeviceKeys.PIN_LOCKOUT_BOOT_COUNT)
+    }
+  }
+
+  override suspend fun replacePinCredentialsIfMatches(
+    expectedHash: String,
+    newHash: String,
+    newSalt: String,
+  ): Boolean {
+    var replaced = false
+    dataStore.edit { prefs ->
+      replaced = false
+      if (prefs[Keys.PIN_HASH] == expectedHash) {
+        prefs[Keys.PIN_HASH] = newHash
+        prefs[Keys.PIN_SALT] = newSalt
+        replaced = true
+      }
+    }
+    return replaced
+  }
 
   suspend fun setThemeMode(mode: ThemeMode) {
     dataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -198,18 +349,38 @@ class UserPreferencesRepository(
     dataStore.edit { it[Keys.ASK_AFTER_MIDNIGHT] = enabled }
   }
 
+  /**
+   * Updates PIN credentials in main store and clears device-local lockout on a best-effort basis.
+   * Only credential persistence failure propagates, so a stale device store never reports a saved PIN as failed.
+   */
   suspend fun setPin(hash: String, salt: String) {
+    require(hash.isNotBlank() && salt.isNotBlank()) { "PIN hash and salt must be non-blank" }
     dataStore.edit {
       it[Keys.PIN_HASH] = hash
       it[Keys.PIN_SALT] = salt
     }
+    clearPinLockoutBestEffort("after setting PIN")
   }
 
+  /**
+   * Removes PIN credentials + biometrics from main store and clears device-local lockout on a best-effort basis.
+   */
   suspend fun clearPin() {
     dataStore.edit {
       it.remove(Keys.PIN_HASH)
       it.remove(Keys.PIN_SALT)
       it[Keys.BIOMETRIC_ENABLED] = false
+    }
+    clearPinLockoutBestEffort("after clearing PIN")
+  }
+
+  private suspend fun clearPinLockoutBestEffort(context: String) {
+    try {
+      clearPinLockout()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      onBestEffortFailure("Failed to clear PIN lockout $context", e)
     }
   }
 

@@ -29,9 +29,11 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import io.github.haukist.moodyou.MainActivity
 import io.github.haukist.moodyou.MoodYouApplication
+import io.github.haukist.moodyou.domain.PinCredentialStatus
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
 import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -51,7 +53,14 @@ internal suspend fun handleLockedWidgetAction(
   widget: GlanceAppWidget,
 ): Boolean {
   val app = context.applicationContext as? MoodYouApplication ?: return true
-  if (!app.preferencesRepository.getCurrent().isPinLockEnabled) {
+  val isPinProtected = try {
+    app.preferencesRepository.readPinCredentialsStrict().status != PinCredentialStatus.DISABLED
+  } catch (e: CancellationException) {
+    throw e
+  } catch (_: Exception) {
+    true
+  }
+  if (!isPinProtected) {
     return false
   }
   runCatching { widget.update(context, glanceId) }
@@ -69,8 +78,8 @@ internal fun <T> WidgetPinGate(
   content: @Composable (T) -> Unit,
 ) {
   val locked by remember(app) {
-    app.preferencesRepository.preferences
-      .map { it.isPinLockEnabled }
+    app.preferencesRepository.pinLockConfigUpdates
+      .map { it == null || it.status != PinCredentialStatus.DISABLED }
       .distinctUntilChanged()
   }.collectAsState(initial = initialLocked)
 

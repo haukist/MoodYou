@@ -4,6 +4,7 @@ import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import io.github.haukist.moodyou.domain.PinLockoutState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -69,7 +70,10 @@ class UserPreferencesRepositoryTest {
       dataStore = FakePreferencesDataStore(readException = CorruptionException("corrupt")),
       deviceDataStore = FakePreferencesDataStore(readException = IOException("io")),
     )
-    assertEquals(UserPreferences(), corruptBothRepo.preferences.first())
+    assertEquals(
+      UserPreferences(pinCredentialStatus = io.github.haukist.moodyou.domain.PinCredentialStatus.UNKNOWN),
+      corruptBothRepo.preferences.first(),
+    )
   }
 
   @Test(expected = IllegalStateException::class)
@@ -101,22 +105,63 @@ class UserPreferencesRepositoryTest {
     val main = FakePreferencesDataStore()
     val device = FakePreferencesDataStore()
     val repo = UserPreferencesRepository(dataStore = main, deviceDataStore = device)
+    val clock = io.github.haukist.moodyou.domain.LockClockReading(1_000_000L, 10_000L, 1)
 
     repo.setPin("hash123", "salt456")
     repo.setBiometricEnabled(true)
+    repeat(3) { repo.incrementPinFailure(clock) }
 
-    assertTrue(device.data.first().asMap().isEmpty())
+    val credsAfterSet = repo.readPinCredentialsStrict()
+    assertTrue(credsAfterSet.isPinLockEnabled)
+    assertEquals("hash123", credsAfterSet.pinHash)
+    assertEquals("salt456", credsAfterSet.pinSalt)
+
     val afterSet = repo.getCurrent()
     assertTrue(afterSet.isPinLockEnabled)
     assertTrue(afterSet.biometricEnabled)
 
-    // clearPin intentionally disables biometrics alongside removing PIN credentials
+    // clearPin intentionally disables biometrics alongside removing PIN credentials and lockout
     repo.clearPin()
+    val credsAfterClear = repo.readPinCredentialsStrict()
+    assertFalse(credsAfterClear.isPinLockEnabled)
+    assertNull(credsAfterClear.pinHash)
+    assertNull(credsAfterClear.pinSalt)
+    assertEquals(PinLockoutState(), repo.pinLockoutState.first())
+
     val afterClear = repo.getCurrent()
     assertFalse(afterClear.isPinLockEnabled)
-    assertNull(afterClear.pinHash)
-    assertNull(afterClear.pinSalt)
     assertFalse(afterClear.biometricEnabled)
+  }
+
+  @Test
+  fun pinLockoutAndAutoBackupPassphrase_stayInDeviceStoreAndResetProperly() = runTest {
+    val main = FakePreferencesDataStore()
+    val device = FakePreferencesDataStore()
+    val repo = UserPreferencesRepository(dataStore = main, deviceDataStore = device)
+    val clock = io.github.haukist.moodyou.domain.LockClockReading(1_000_000L, 50_000L, 2)
+
+    repeat(5) { repo.incrementPinFailure(clock) }
+    assertEquals(
+      PinLockoutState(
+        failedAttempts = 5,
+        lockoutUntilEpochMillis = 1_030_000L,
+        lockoutUntilElapsedMillis = 80_000L,
+        lockoutBootCount = 2,
+      ),
+      repo.pinLockoutState.first(),
+    )
+    assertTrue(main.data.first().asMap().isEmpty())
+
+    repo.setPin("hashNew", "saltNew")
+    assertEquals(PinLockoutState(), repo.pinLockoutState.first())
+
+    repo.setAutoBackupEncryption(enabled = true, encryptedPassphrase = "wrapped-secret")
+    assertTrue(repo.getCurrent().autoBackupEncryptEnabled)
+    assertTrue(repo.getCurrent().hasAutoBackupPassphrase)
+    assertEquals(
+      AutoBackupEncryptionConfig(enabled = true, encryptedPassphrase = "wrapped-secret"),
+      repo.getAutoBackupEncryptionConfigStrict(),
+    )
   }
 
   @Test
