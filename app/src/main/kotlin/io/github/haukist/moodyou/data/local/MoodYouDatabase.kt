@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.haukist.moodyou.data.local.dao.ActivityDao
+import io.github.haukist.moodyou.data.local.dao.AppMetadataDao
 import io.github.haukist.moodyou.data.local.dao.EntryDao
 import io.github.haukist.moodyou.data.local.dao.GoalDao
 import io.github.haukist.moodyou.data.local.dao.MilestoneDao
@@ -16,6 +17,7 @@ import io.github.haukist.moodyou.data.local.dao.ScaleDao
 import io.github.haukist.moodyou.data.local.dao.WritingTemplateDao
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
+import io.github.haukist.moodyou.data.local.entity.AppMetadataEntity
 import io.github.haukist.moodyou.data.local.entity.EntryActivityCrossRef
 import io.github.haukist.moodyou.data.local.entity.EntryEntity
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
@@ -45,8 +47,9 @@ import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
     WritingTemplateEntity::class,
     GoalEntity::class,
     MilestoneEntity::class,
+    AppMetadataEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = false,
 )
 abstract class MoodYouDatabase : RoomDatabase() {
@@ -58,9 +61,40 @@ abstract class MoodYouDatabase : RoomDatabase() {
   abstract fun writingTemplateDao(): WritingTemplateDao
   abstract fun goalDao(): GoalDao
   abstract fun milestoneDao(): MilestoneDao
+  abstract fun appMetadataDao(): AppMetadataDao
 
   companion object {
     @Volatile private var instance: MoodYouDatabase? = null
+
+    // Frozen v3->v4 initial seed version; do not track future seed bumps here.
+    private const val SEED_VERSION_AT_MIGRATION_3_4 = "1"
+
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `app_metadata` (
+            `key` TEXT NOT NULL,
+            `value` TEXT NOT NULL,
+            PRIMARY KEY(`key`)
+          )
+          """.trimIndent()
+        )
+        // Mark upgraded databases that already contain seeded or user data so deletions do not resurrect defaults.
+        db.execSQL(
+          """
+          INSERT OR IGNORE INTO `app_metadata` (`key`, `value`)
+          SELECT '${DefaultSeedData.KEY_INITIAL_SEED_VERSION}', '$SEED_VERSION_AT_MIGRATION_3_4'
+          WHERE EXISTS (SELECT 1 FROM `mood_groups`)
+            OR EXISTS (SELECT 1 FROM `activity_groups`)
+            OR EXISTS (SELECT 1 FROM `scales`)
+            OR EXISTS (SELECT 1 FROM `writing_templates`)
+            OR EXISTS (SELECT 1 FROM `reminders`)
+            OR EXISTS (SELECT 1 FROM `entries`)
+          """.trimIndent()
+        )
+      }
+    }
 
     val MIGRATION_2_3 = object : Migration(2, 3) {
       override fun migrate(db: SupportSQLiteDatabase) {
@@ -191,7 +225,7 @@ abstract class MoodYouDatabase : RoomDatabase() {
           MoodYouDatabase::class.java,
           "moodyou.db",
         )
-          .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
           .build()
           .also { instance = it }
       }

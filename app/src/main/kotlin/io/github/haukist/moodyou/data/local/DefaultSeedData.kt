@@ -1,8 +1,10 @@
 package io.github.haukist.moodyou.data.local
 
+import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
+import io.github.haukist.moodyou.data.local.entity.AppMetadataEntity
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.local.entity.MoodGroupEntity
 import io.github.haukist.moodyou.data.local.entity.ReminderEntity
@@ -11,57 +13,139 @@ import io.github.haukist.moodyou.data.local.entity.ScalePresets
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Collections
+import java.util.WeakHashMap
 
-/** Seeds default moods, activity groups, activities, starter scale, templates, and reminder idempotently. */
+/** Seeds core mood invariants and one-time initial defaults per database instance. */
 object DefaultSeedData {
+  internal const val KEY_INITIAL_SEED_VERSION = "initial_seed_version"
+  private const val CURRENT_SEED_VERSION_NUM = 1
+  internal const val CURRENT_SEED_VERSION = "$CURRENT_SEED_VERSION_NUM"
+
+  internal sealed interface SeedAction {
+    data object Initial : SeedAction
+    data class Upgrade(val fromVersion: Int) : SeedAction
+    data object None : SeedAction
+  }
+
+  // Shared mutex safely serializes seed/upgrade transitions across DB instances.
   private val seedMutex = Mutex()
+  private val seededDatabases: MutableSet<MoodYouDatabase> =
+    Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
+  /**
+   * Classifies what seed action should run for [storedVersion].
+   *
+   * Unparseable/corrupt markers resolve to [SeedAction.None] so user-deleted defaults do not
+   * silently resurrect, and future version bumps must run incremental additions in
+   * [SeedAction.Upgrade] rather than re-filling optional tables.
+   */
+  internal fun resolveSeedAction(storedVersion: String?): SeedAction {
+    if (storedVersion.isNullOrBlank()) return SeedAction.Initial
+    val parsedVersion = storedVersion.trim().toIntOrNull() ?: return SeedAction.None
+    return if (parsedVersion < CURRENT_SEED_VERSION_NUM) {
+      SeedAction.Upgrade(fromVersion = parsedVersion)
+    } else {
+      SeedAction.None
+    }
+  }
+
+  /**
+   * Persists the current seed marker inside the caller's active database transaction so optional
+   * user-deletable defaults are not re-inserted after subsequent restarts.
+   */
+  internal suspend fun markSeeded(database: MoodYouDatabase) {
+    database.appMetadataDao().putValue(
+      AppMetadataEntity(key = KEY_INITIAL_SEED_VERSION, value = CURRENT_SEED_VERSION),
+    )
+  }
+
+  @VisibleForTesting
+  internal fun clearCacheForTest() {
+    seededDatabases.clear()
+  }
+
+  /**
+   * Ensures core mood definitions exist on first check per process (cached per [db] instance) and
+   * seeds optional user-deletable defaults at most once per database lifecycle via
+   * [KEY_INITIAL_SEED_VERSION].
+   */
   suspend fun ensureSeeded(db: MoodYouDatabase) {
-    seedMutex.withLock {
-      db.withTransaction {
-        val moodDao = db.moodDao()
-        val activityDao = db.activityDao()
-        val reminderDao = db.reminderDao()
-        val scaleDao = db.scaleDao()
-        val templateDao = db.writingTemplateDao()
+    if (db in seededDatabases) return
+    val quickAction = resolveSeedAction(db.appMetadataDao().getValue(KEY_INITIAL_SEED_VERSION))
+    if (quickAction == SeedAction.None && db.moodDao().hasCoreMoods()) {
+      seededDatabases.add(db)
+      return
+    }
 
-        if (moodDao.getMoodGroups().isEmpty()) {
-          moodDao.insertMoodGroups(defaultMoodGroups())
-        }
-        if (moodDao.getMoodCount() == 0) {
-          moodDao.insertMoods(defaultMoods())
-        }
-        if (activityDao.getGroupCount() == 0) {
-          seedActivities(activityDao)
-        }
-        if (reminderDao.getCount() == 0) {
-          reminderDao.insertReminder(
-            ReminderEntity(
-              hour = 21,
-              minute = 0,
-              daysMask = ReminderEntity.ALL_DAYS_MASK,
-              message = "今日の気分はどうでしたか？",
-              isEnabled = false,
-            )
-          )
-        }
-        if (scaleDao.getScaleCount() == 0) {
-          val starter = ScalePresets.all.first()
-          scaleDao.insertScale(
-            ScaleEntity(
-              name = starter.name,
-              iconKey = starter.iconKey,
-              scaleType = starter.scaleType,
-              labelsJson = ScaleEntity.encodeLabels(starter.labels),
-              sortOrder = 0,
-            )
-          )
-        }
-        if (templateDao.getCount() == 0) {
-          templateDao.insertTemplates(defaultWritingTemplates())
+    seedMutex.withLock {
+      if (db in seededDatabases) return
+      db.withTransaction {
+        ensureCoreMoods(db)
+        when (resolveSeedAction(db.appMetadataDao().getValue(KEY_INITIAL_SEED_VERSION))) {
+          SeedAction.Initial -> {
+            seedOptionalDefaults(db)
+            markSeeded(db)
+          }
+          is SeedAction.Upgrade -> {
+            // Incremental upgrades belong here; never re-seed optional user-deletable defaults.
+            markSeeded(db)
+          }
+          SeedAction.None -> Unit
         }
       }
+      // Cache only after the transaction has committed cleanly.
+      seededDatabases.add(db)
     }
+  }
+
+  private suspend fun ensureCoreMoods(db: MoodYouDatabase) {
+    val moodDao = db.moodDao()
+    if (moodDao.getMoodGroups().isEmpty()) {
+      moodDao.insertMoodGroups(defaultMoodGroups())
+    }
+    if (moodDao.getMoodCount() == 0) {
+      moodDao.insertMoods(defaultMoods())
+    }
+  }
+
+  private suspend fun seedOptionalDefaults(db: MoodYouDatabase) {
+    val activityDao = db.activityDao()
+    val reminderDao = db.reminderDao()
+    val scaleDao = db.scaleDao()
+    val templateDao = db.writingTemplateDao()
+
+    if (activityDao.getGroupCount() == 0) {
+      seedActivities(activityDao)
+    }
+    if (reminderDao.getCount() == 0) {
+      reminderDao.insertReminder(defaultReminder())
+    }
+    if (scaleDao.getScaleCount() == 0) {
+      scaleDao.insertScale(starterScale())
+    }
+    if (templateDao.getCount() == 0) {
+      templateDao.insertTemplates(defaultWritingTemplates())
+    }
+  }
+
+  private fun defaultReminder(): ReminderEntity = ReminderEntity(
+    hour = 21,
+    minute = 0,
+    daysMask = ReminderEntity.ALL_DAYS_MASK,
+    message = "今日の気分はどうでしたか？",
+    isEnabled = false,
+  )
+
+  internal fun starterScale(): ScaleEntity {
+    val starter = ScalePresets.all.first()
+    return ScaleEntity(
+      name = starter.name,
+      iconKey = starter.iconKey,
+      scaleType = starter.scaleType,
+      labelsJson = ScaleEntity.encodeLabels(starter.labels),
+      sortOrder = 0,
+    )
   }
 
   fun defaultWritingTemplates(): List<WritingTemplateEntity> = listOf(
@@ -130,7 +214,7 @@ object DefaultSeedData {
     ),
   )
 
-  private fun defaultMoodGroups() = listOf(
+  internal fun defaultMoodGroups() = listOf(
     MoodGroupEntity(id = 5, defaultKey = "rad", sortOrder = 5),
     MoodGroupEntity(id = 4, defaultKey = "good", sortOrder = 4),
     MoodGroupEntity(id = 3, defaultKey = "meh", sortOrder = 3),
@@ -138,7 +222,7 @@ object DefaultSeedData {
     MoodGroupEntity(id = 1, defaultKey = "awful", sortOrder = 1),
   )
 
-  private fun defaultMoods() = listOf(
+  internal fun defaultMoods() = listOf(
     MoodEntity(groupId = 5, name = "最高", iconKey = "mood_5", sortOrder = 0, isDefault = true),
     MoodEntity(groupId = 4, name = "良い", iconKey = "mood_4", sortOrder = 0, isDefault = true),
     MoodEntity(groupId = 3, name = "普通", iconKey = "mood_3", sortOrder = 0, isDefault = true),

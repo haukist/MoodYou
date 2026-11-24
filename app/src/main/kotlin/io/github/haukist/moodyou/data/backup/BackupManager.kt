@@ -61,7 +61,7 @@ class BackupManager(
     val prefs = preferencesRepository.getCurrent()
 
     MoodYouBackupV1(
-      schemaVersion = 3,
+      schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
       appVersion = "0.3.0",
       exportedAtUtc = System.currentTimeMillis(),
       moodGroups = moodDao.getMoodGroups().map {
@@ -306,7 +306,10 @@ class BackupManager(
       clearAllDatabaseTables()
       insertMoodsAndActivities(payload)
       insertWritingTemplatesAndScales(payload)
-      insertEntriesAndAttachments(payload) + insertGoalsMilestonesReminders(payload)
+      val skipped = insertEntriesAndAttachments(payload) + insertGoalsMilestonesReminders(payload)
+      // Persist seed marker inside the restore transaction so empty scales/reminders do not resurrect on restart.
+      DefaultSeedData.markSeeded(database)
+      skipped
     }
     return BackupImportSummary(
       entryCount = payload.entries.size,
@@ -406,8 +409,8 @@ class BackupManager(
 
   private suspend fun insertWritingTemplatesAndScales(payload: MoodYouBackupV1) {
     val templateDao = database.writingTemplateDao()
-    val templates = if (payload.writingTemplates.isNotEmpty()) {
-      payload.writingTemplates.map {
+    val templates = when {
+      payload.writingTemplates.isNotEmpty() -> payload.writingTemplates.map {
         WritingTemplateEntity(
           id = it.id,
           title = it.title,
@@ -417,24 +420,30 @@ class BackupManager(
           sortOrder = it.sortOrder,
         )
       }
-    } else {
-      DefaultSeedData.defaultWritingTemplates()
+      // v1 backups predate writing_templates and scales; v2+ backups with empty lists preserve deletions.
+      payload.schemaVersion < SCHEMA_VERSION_WITH_TEMPLATES_AND_SCALES -> DefaultSeedData.defaultWritingTemplates()
+      else -> emptyList()
     }
-    templateDao.insertTemplates(templates)
-    if (payload.scales.isNotEmpty()) {
-      database.scaleDao().insertScales(
-        payload.scales.map {
-          ScaleEntity(
-            id = it.id,
-            name = it.name,
-            iconKey = it.iconKey,
-            scaleType = it.scaleType,
-            labelsJson = it.labelsJson,
-            sortOrder = it.sortOrder,
-            isArchived = it.isArchived,
-          )
-        }
-      )
+    if (templates.isNotEmpty()) {
+      templateDao.insertTemplates(templates)
+    }
+    val scales = when {
+      payload.scales.isNotEmpty() -> payload.scales.map {
+        ScaleEntity(
+          id = it.id,
+          name = it.name,
+          iconKey = it.iconKey,
+          scaleType = it.scaleType,
+          labelsJson = it.labelsJson,
+          sortOrder = it.sortOrder,
+          isArchived = it.isArchived,
+        )
+      }
+      payload.schemaVersion < SCHEMA_VERSION_WITH_TEMPLATES_AND_SCALES -> listOf(DefaultSeedData.starterScale())
+      else -> emptyList()
+    }
+    if (scales.isNotEmpty()) {
+      database.scaleDao().insertScales(scales)
     }
   }
 
@@ -518,6 +527,9 @@ class BackupManager(
   }
 
   companion object {
+    internal const val CURRENT_BACKUP_SCHEMA_VERSION = 3
+    private const val SCHEMA_VERSION_WITH_TEMPLATES_AND_SCALES = 2
+
     val json = Json {
       prettyPrint = true
       ignoreUnknownKeys = true
@@ -681,7 +693,7 @@ class BackupManager(
     }
 
     internal fun validatePayload(payload: MoodYouBackupV1) {
-      require(payload.schemaVersion in 1..3) {
+      require(payload.schemaVersion in 1..CURRENT_BACKUP_SCHEMA_VERSION) {
         "未対応のバックアップバージョンです: ${payload.schemaVersion}"
       }
       require(payload.moodGroups.isNotEmpty() && payload.moods.isNotEmpty()) {

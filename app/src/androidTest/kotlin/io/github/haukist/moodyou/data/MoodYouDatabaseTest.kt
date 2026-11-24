@@ -13,6 +13,7 @@ import io.github.haukist.moodyou.data.backup.BackupManager
 import io.github.haukist.moodyou.data.export.PdfExportOptions
 import io.github.haukist.moodyou.data.export.PdfExporter
 import io.github.haukist.moodyou.data.importer.DaylioImporter
+import io.github.haukist.moodyou.data.local.DefaultSeedData
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
 import io.github.haukist.moodyou.data.local.entity.EntryVoiceMemoEntity
@@ -27,11 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -679,15 +683,19 @@ class MoodYouDatabaseTest {
     }
   }
 
-  private suspend fun assertConstraintViolation(label: String, block: suspend () -> Unit) {
+  private suspend fun assertConstraintViolation(
+    label: String,
+    expectedMessageFragment: String = "UNIQUE constraint failed",
+    block: suspend () -> Unit,
+  ) {
     try {
       block()
     } catch (c: CancellationException) {
       throw c
     } catch (e: SQLiteConstraintException) {
       assertTrue(
-        "$label: expected UNIQUE constraint failure, got ${e.message}",
-        e.message.orEmpty().contains("UNIQUE constraint failed"),
+        "$label: expected '$expectedMessageFragment', got ${e.message}",
+        e.message.orEmpty().contains(expectedMessageFragment),
       )
       return
     } catch (t: Throwable) {
@@ -827,5 +835,157 @@ class MoodYouDatabaseTest {
     val allEntries = repository.observeAllEntries().first()
     assertEquals(1, allEntries.size)
     assertEquals("existing", allEntries.single().entry.noteTitle)
+  }
+
+  @Test
+  fun ensureSeeded_doesNotResurrectDeletedDefaultsAfterCacheReset() = runTest {
+    DefaultSeedData.clearCacheForTest()
+    repository.ensureInitialized()
+
+    assertEquals(
+      DefaultSeedData.CURRENT_SEED_VERSION,
+      db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION),
+    )
+    assertTrue(repository.observeWritingTemplates().first().isNotEmpty())
+    assertTrue(db.scaleDao().getScaleCount() > 0)
+    assertTrue(db.reminderDao().getAllReminders().isNotEmpty())
+
+    db.writingTemplateDao().clearTemplates()
+    db.scaleDao().clearScales()
+    db.reminderDao().clearReminders()
+
+    // Simulate process restart clearing the in-memory seed cache
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+
+    assertTrue(repository.observeWritingTemplates().first().isEmpty())
+    assertEquals(0, db.scaleDao().getScaleCount())
+    assertTrue(db.reminderDao().getAllReminders().isEmpty())
+  }
+
+  @Test
+  fun ensureSeeded_restoresCoreMoodsWithoutResurrectingOptionalDefaults() = runTest {
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+    db.writingTemplateDao().clearTemplates()
+    db.scaleDao().clearScales()
+    db.reminderDao().clearReminders()
+    db.moodDao().clearMoods()
+    db.moodDao().clearMoodGroups()
+
+    // Simulate process restart with marker present but core mood rows missing
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+
+    assertEquals(DefaultSeedData.defaultMoods().size, db.moodDao().getMoodCount())
+    assertEquals(DefaultSeedData.defaultMoodGroups().size, db.moodDao().getMoodGroups().size)
+    assertTrue(repository.observeWritingTemplates().first().isEmpty())
+    assertEquals(0, db.scaleDao().getScaleCount())
+    assertTrue(db.reminderDao().getAllReminders().isEmpty())
+  }
+
+  @Test
+  fun backupRestore_preservesEmptyTemplatesScalesAndRemindersAcrossRestart() = runTest {
+    DefaultSeedData.clearCacheForTest()
+    repository.ensureInitialized()
+    val seededMood = checkNotNull(db.moodDao().getAllMoods().firstOrNull())
+    val savedEntryId = saveSampleEntry(moodId = seededMood.id, title = "pre_restore_entry")
+    db.writingTemplateDao().clearTemplates()
+    db.scaleDao().clearScales()
+    db.reminderDao().clearReminders()
+
+    val backupManager = BackupManager(db, prefsRepo)
+    val currentPayload = backupManager.createBackupPayload()
+    assertEquals(BackupManager.CURRENT_BACKUP_SCHEMA_VERSION, currentPayload.schemaVersion)
+    assertTrue(currentPayload.writingTemplates.isEmpty())
+    assertTrue(currentPayload.scales.isEmpty())
+    assertTrue(currentPayload.reminders.isEmpty())
+
+    backupManager.restorePayload(currentPayload)
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+
+    assertEquals(
+      DefaultSeedData.CURRENT_SEED_VERSION,
+      db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION),
+    )
+    assertTrue(repository.observeWritingTemplates().first().isEmpty())
+    assertEquals(0, db.scaleDao().getScaleCount())
+    assertTrue(db.reminderDao().getAllReminders().isEmpty())
+
+    // Failed restore rolls back transaction and leaves existing data + app_metadata untouched
+    val invalidFkPayload = currentPayload.copy(
+      entries = listOf(currentPayload.entries.single().copy(moodId = 999_999L)),
+    )
+    assertConstraintViolation("invalid restore FK", expectedMessageFragment = "FOREIGN KEY constraint failed") {
+      backupManager.restorePayload(invalidFkPayload)
+    }
+    assertEquals(
+      "pre_restore_entry",
+      requireNotNull(repository.getEntryWithDetails(savedEntryId)).entry.noteTitle,
+    )
+    assertEquals(
+      DefaultSeedData.CURRENT_SEED_VERSION,
+      db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION),
+    )
+
+    // Legacy v1 backups predate writing_templates and scales, so empty lists fall back to starter defaults
+    backupManager.restorePayload(currentPayload.copy(schemaVersion = 1, writingTemplates = emptyList()))
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+
+    assertEquals(
+      DefaultSeedData.defaultWritingTemplates().size,
+      repository.observeWritingTemplates().first().size,
+    )
+    assertEquals(1, db.scaleDao().getScaleCount())
+    assertTrue(db.reminderDao().getAllReminders().isEmpty())
+  }
+
+  @Test
+  fun ensureSeeded_concurrentCallsSeedOnceWithoutConstraintErrors() = runTest {
+    DefaultSeedData.clearCacheForTest()
+    withContext(Dispatchers.Default) {
+      List(16) { async { DefaultSeedData.ensureSeeded(db) } }.awaitAll()
+    }
+
+    assertEquals(DefaultSeedData.defaultMoodGroups().size, db.moodDao().getMoodGroups().size)
+    assertEquals(DefaultSeedData.defaultMoods().size, db.moodDao().getMoodCount())
+    assertEquals(6, db.activityDao().getGroupCount())
+    assertEquals(1, db.reminderDao().getCount())
+    assertEquals(1, db.scaleDao().getScaleCount())
+    assertEquals(DefaultSeedData.defaultWritingTemplates().size, db.writingTemplateDao().getCount())
+    assertEquals(
+      DefaultSeedData.CURRENT_SEED_VERSION,
+      db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION),
+    )
+  }
+
+  @Test
+  fun migration3To4_marksPopulatedDatabaseAndLeavesEmptyDatabaseUnmarked() = runTest {
+    // Preliminary SQL check; full MigrationTestHelper TableInfo schema validation follows in H-8
+    val rawDb = db.openHelper.writableDatabase
+    rawDb.execSQL("DROP TABLE `app_metadata`")
+    MoodYouDatabase.MIGRATION_3_4.migrate(rawDb)
+    assertNull(db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION))
+
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+    db.writingTemplateDao().clearTemplates()
+    db.scaleDao().clearScales()
+    db.reminderDao().clearReminders()
+
+    rawDb.execSQL("DROP TABLE `app_metadata`")
+    MoodYouDatabase.MIGRATION_3_4.migrate(rawDb)
+    assertEquals(
+      DefaultSeedData.CURRENT_SEED_VERSION,
+      db.appMetadataDao().getValue(DefaultSeedData.KEY_INITIAL_SEED_VERSION),
+    )
+
+    DefaultSeedData.clearCacheForTest()
+    DefaultSeedData.ensureSeeded(db)
+    assertTrue(repository.observeWritingTemplates().first().isEmpty())
+    assertEquals(0, db.scaleDao().getScaleCount())
+    assertTrue(db.reminderDao().getAllReminders().isEmpty())
   }
 }

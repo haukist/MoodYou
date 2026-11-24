@@ -52,4 +52,7 @@ interface MoodDao {
 
   @Query("DELETE FROM mood_groups")
   suspend fun clearMoodGroups()
+
+  @Query("SELECT EXISTS(SELECT 1 FROM mood_groups) AND EXISTS(SELECT 1 FROM moods)")
+  suspend fun hasCoreMoods(): Boolean
 }
