@@ -1,0 +1,29 @@
+package io.github.haukist.moodyou.ui.screens.more
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PassphraseDialogValidationTest {
+
+  @Test
+  fun confirmEnabled_respectsPurposeLengthBlankAndUpdatingState() {
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.NONE, "valid1", false))
+
+    // Restore allows any non-empty input regardless of length or updating state
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.RESTORE_ENCRYPTED, "", false))
+    assertTrue(isPassphraseDialogConfirmEnabled(PassphrasePurpose.RESTORE_ENCRYPTED, "a", true))
+    assertTrue(isPassphraseDialogConfirmEnabled(PassphrasePurpose.RESTORE_ENCRYPTED, " ", false))
+
+    // Export setup requires policy length >= 4 and non-blank
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.EXPORT_ENCRYPTED, "abc", false))
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.EXPORT_ENCRYPTED, "    ", false))
+    assertTrue(isPassphraseDialogConfirmEnabled(PassphrasePurpose.EXPORT_ENCRYPTED, "abcd", true))
+
+    // Auto-backup setup additionally disables confirm while an encryption update is in flight
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.AUTO_BACKUP_ENCRYPT, "abc", false))
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.AUTO_BACKUP_ENCRYPT, "    ", false))
+    assertFalse(isPassphraseDialogConfirmEnabled(PassphrasePurpose.AUTO_BACKUP_ENCRYPT, "abcd", true))
+    assertTrue(isPassphraseDialogConfirmEnabled(PassphrasePurpose.AUTO_BACKUP_ENCRYPT, "abcd", false))
+  }
+}

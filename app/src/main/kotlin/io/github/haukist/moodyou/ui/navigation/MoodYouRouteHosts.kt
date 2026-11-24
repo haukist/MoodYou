@@ -32,6 +32,7 @@ import io.github.haukist.moodyou.ui.screens.manage.RemindersScreen
 import io.github.haukist.moodyou.ui.screens.manage.WritingTemplatesScreen
 import io.github.haukist.moodyou.ui.screens.memories.MemoriesScreen
 import io.github.haukist.moodyou.ui.screens.milestones.MilestonesScreen
+import io.github.haukist.moodyou.ui.screens.more.AutoBackupEncryptionUi
 import io.github.haukist.moodyou.ui.screens.more.MoreScreen
 import io.github.haukist.moodyou.ui.screens.more.PinSettingsBindings
 import io.github.haukist.moodyou.ui.screens.reports.ReportsScreen
@@ -264,6 +265,8 @@ internal fun MoreTabHost(
 ) {
   val context = LocalContext.current
   val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+  val isUpdatingAutoBackupEncryption by
+    viewModel.isUpdatingAutoBackupEncryption.collectAsStateWithLifecycle()
 
   MoreScreen(
     preferences = preferences,
@@ -310,7 +313,10 @@ internal fun MoreTabHost(
     },
     onSelectAutoBackupFolder = viewModel::setAutoBackupFolder,
     onAutoBackupFrequencyChange = viewModel::setAutoBackupFrequency,
-    onAutoBackupEncryptionChange = viewModel::setAutoBackupEncryption,
+    autoBackupEncryption = AutoBackupEncryptionUi(
+      isUpdating = isUpdatingAutoBackupEncryption,
+      onChange = viewModel::setAutoBackupEncryption,
+    ),
     onRunSafBackupNow = viewModel::runSafAutoBackupNow,
   )
 }

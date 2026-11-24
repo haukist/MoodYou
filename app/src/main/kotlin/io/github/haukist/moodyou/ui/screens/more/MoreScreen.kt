@@ -94,6 +94,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
+import io.github.haukist.moodyou.data.backup.PassphrasePolicy
 import io.github.haukist.moodyou.data.backup.SafBackupResult
 import io.github.haukist.moodyou.data.preferences.AutoBackupFrequency
 import io.github.haukist.moodyou.data.preferences.MoodPaletteId
@@ -135,11 +136,29 @@ private enum class PinSetupStage {
   CONFIRM_NEW,
 }
 
-private enum class PassphrasePurpose {
+@Immutable
+data class AutoBackupEncryptionUi(
+  val isUpdating: Boolean = false,
+  val onChange: (Boolean, CharArray?) -> Unit = { _, _ -> },
+)
+
+internal enum class PassphrasePurpose {
   NONE,
   EXPORT_ENCRYPTED,
   AUTO_BACKUP_ENCRYPT,
   RESTORE_ENCRYPTED,
+}
+
+internal fun isPassphraseDialogConfirmEnabled(
+  purpose: PassphrasePurpose,
+  passphrase: String,
+  isUpdatingAutoBackupEncryption: Boolean,
+): Boolean = when (purpose) {
+  PassphrasePurpose.RESTORE_ENCRYPTED -> passphrase.isNotEmpty()
+  PassphrasePurpose.AUTO_BACKUP_ENCRYPT ->
+    PassphrasePolicy.isAcceptableForSetup(passphrase) && !isUpdatingAutoBackupEncryption
+  PassphrasePurpose.EXPORT_ENCRYPTED -> PassphrasePolicy.isAcceptableForSetup(passphrase)
+  PassphrasePurpose.NONE -> false
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -184,7 +203,7 @@ fun MoreScreen(
   },
   onSelectAutoBackupFolder: (String?) -> Unit = {},
   onAutoBackupFrequencyChange: (AutoBackupFrequency) -> Unit = {},
-  onAutoBackupEncryptionChange: (Boolean, String?) -> Unit = { _, _ -> },
+  autoBackupEncryption: AutoBackupEncryptionUi = AutoBackupEncryptionUi(),
   onRunSafBackupNow: suspend () -> SafBackupResult = { SafBackupResult(false, message = "未設定") },
 ) {
   val context = LocalContext.current
@@ -733,12 +752,12 @@ fun MoreScreen(
             title = "自動バックアップを AES 暗号化",
             subtitle = "パスフレーズは Android Keystore で端末内に保護",
             checked = preferences.autoBackupEncryptEnabled,
+            enabled = !autoBackupEncryption.isUpdating,
             onCheckedChange = { wantEnable ->
               if (wantEnable) {
                 passphrasePurpose = PassphrasePurpose.AUTO_BACKUP_ENCRYPT
               } else {
-                onAutoBackupEncryptionChange(false, null)
-                onShowMessage("自動暗号化をオフにしました")
+                autoBackupEncryption.onChange(false, null)
               }
             },
           )
@@ -959,93 +978,116 @@ fun MoreScreen(
   }
 
   if (passphrasePurpose != PassphrasePurpose.NONE) {
-    var passphrase by remember(passphrasePurpose) { mutableStateOf("") }
-    val isRestore = passphrasePurpose == PassphrasePurpose.RESTORE_ENCRYPTED
-    AlertDialog(
-      onDismissRequest = {
+    PassphraseDialog(
+      purpose = passphrasePurpose,
+      isUpdatingAutoBackupEncryption = autoBackupEncryption.isUpdating,
+      onDismiss = {
         passphrasePurpose = PassphrasePurpose.NONE
         pendingRestoreBytes = null
       },
-      title = {
-        Text(
-          when (passphrasePurpose) {
-            PassphrasePurpose.EXPORT_ENCRYPTED -> "暗号化バックアップのパスフレーズ"
-            PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> "自動暗号化パスフレーズを設定"
-            PassphrasePurpose.RESTORE_ENCRYPTED -> "復号パスフレーズを入力"
-            PassphrasePurpose.NONE -> ""
+      onConfirm = { purpose, secret ->
+        val restoreBytes = pendingRestoreBytes
+        passphrasePurpose = PassphrasePurpose.NONE
+        pendingRestoreBytes = null
+        when (purpose) {
+          PassphrasePurpose.EXPORT_ENCRYPTED -> {
+            val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+            pendingExportPassphrase = secret
+            launchExportEncrypted("moodyou_backup_$dateTag.moodyou.enc")
           }
-        )
-      },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text = if (isRestore) {
-              "暗号化バックアップ (.moodyou.enc) を復号するためのパスフレーズを入力してください。"
-            } else {
-              "復元時に必要なパスフレーズ（4文字以上）を入力してください。忘れると復号できません。"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          OutlinedTextField(
-            value = passphrase,
-            onValueChange = { passphrase = it },
-            label = { Text("パスフレーズ") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            val secret = passphrase
-            val purpose = passphrasePurpose
-            passphrasePurpose = PassphrasePurpose.NONE
-            when (purpose) {
-              PassphrasePurpose.EXPORT_ENCRYPTED -> {
-                val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                pendingExportPassphrase = secret
-                launchExportEncrypted("moodyou_backup_$dateTag.moodyou.enc")
-              }
-              PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> {
-                onAutoBackupEncryptionChange(true, secret)
-                onShowMessage("自動バックアップのAES暗号化を有効にしました")
-              }
-              PassphrasePurpose.RESTORE_ENCRYPTED -> {
-                val bytes = pendingRestoreBytes
-                pendingRestoreBytes = null
-                if (bytes != null) {
-                  scope.launch {
-                    runCatching { onImportBackupBytes(bytes, secret.toCharArray()) }
-                      .onSuccess { summary ->
-                        onShowMessage(formatRestoreSuccessMessage(summary, encrypted = true))
-                      }
-                      .onFailure { err ->
-                        onShowMessage("復元に失敗しました: ${err.message}")
-                      }
-                  }
+          PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> {
+            autoBackupEncryption.onChange(true, secret.toCharArray())
+          }
+          PassphrasePurpose.RESTORE_ENCRYPTED -> {
+            if (restoreBytes != null) {
+              scope.launch {
+                val passChars = secret.toCharArray()
+                try {
+                  val summary = onImportBackupBytes(restoreBytes, passChars)
+                  onShowMessage(formatRestoreSuccessMessage(summary, encrypted = true))
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (e: Exception) {
+                  onShowMessage("復元に失敗しました: ${e.message}")
+                } finally {
+                  passChars.fill('\u0000')
                 }
               }
-              PassphrasePurpose.NONE -> Unit
             }
-          },
-          enabled = if (isRestore) passphrase.isNotEmpty() else passphrase.length >= 4,
-        ) {
-          Text(if (isRestore) "復号して復元" else "決定")
-        }
-      },
-      dismissButton = {
-        TextButton(
-          onClick = {
-            passphrasePurpose = PassphrasePurpose.NONE
-            pendingRestoreBytes = null
           }
-        ) { Text("キャンセル") }
+          PassphrasePurpose.NONE -> Unit
+        }
       },
     )
   }
+}
+
+@Composable
+private fun PassphraseDialog(
+  purpose: PassphrasePurpose,
+  isUpdatingAutoBackupEncryption: Boolean,
+  onDismiss: () -> Unit,
+  onConfirm: (PassphrasePurpose, String) -> Unit,
+) {
+  var passphrase by remember(purpose) { mutableStateOf("") }
+  val isRestore = purpose == PassphrasePurpose.RESTORE_ENCRYPTED
+  fun closeWithReset() {
+    passphrase = ""
+    onDismiss()
+  }
+  AlertDialog(
+    onDismissRequest = ::closeWithReset,
+    title = {
+      Text(
+        when (purpose) {
+          PassphrasePurpose.EXPORT_ENCRYPTED -> "暗号化バックアップのパスフレーズ"
+          PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> "自動暗号化パスフレーズを設定"
+          PassphrasePurpose.RESTORE_ENCRYPTED -> "復号パスフレーズを入力"
+          PassphrasePurpose.NONE -> ""
+        },
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = if (isRestore) {
+            "暗号化バックアップ (.moodyou.enc) を復号するためのパスフレーズを入力してください。"
+          } else {
+            "復元時に必要なパスフレーズ（4文字以上）を入力してください。忘れると復号できません。"
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = passphrase,
+          onValueChange = { passphrase = it },
+          label = { Text("パスフレーズ") },
+          visualTransformation = PasswordVisualTransformation(),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          val secret = passphrase
+          closeWithReset()
+          onConfirm(purpose, secret)
+        },
+        enabled = isPassphraseDialogConfirmEnabled(
+          purpose = purpose,
+          passphrase = passphrase,
+          isUpdatingAutoBackupEncryption = isUpdatingAutoBackupEncryption,
+        ),
+      ) {
+        Text(if (isRestore) "復号して復元" else "決定")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = ::closeWithReset) { Text("キャンセル") }
+    },
+  )
 }
 
 @Immutable

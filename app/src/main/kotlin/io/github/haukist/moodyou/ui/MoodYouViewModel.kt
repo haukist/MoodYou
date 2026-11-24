@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.haukist.moodyou.MoodYouApplication
+import io.github.haukist.moodyou.data.backup.AutoBackupEncryptionUpdater
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.KeystorePassphraseVault
 import io.github.haukist.moodyou.data.backup.SafBackupManager
@@ -64,6 +65,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -74,12 +77,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
+import java.nio.charset.CharacterCodingException
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.concurrent.atomic.AtomicLong
@@ -110,6 +115,16 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     suppressor = AutoLockSuppressor(SystemClock::elapsedRealtime),
     onLockRequired = ::lockIfPinEnabled,
   )
+  private val autoBackupEncryptionUpdater = AutoBackupEncryptionUpdater(
+    wrapPassphrase = { chars -> withContext(Dispatchers.IO) { KeystorePassphraseVault.wrap(chars) } },
+    saveConfig = prefsRepo::setAutoBackupEncryption,
+  )
+  private val inFlightEncryptionUpdates = MutableStateFlow(0)
+  val isUpdatingAutoBackupEncryption: StateFlow<Boolean> = inFlightEncryptionUpdates
+    .map { it > 0 }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+  private val _userMessages = Channel<String>(Channel.BUFFERED)
+  val userMessages: Flow<String> = _userMessages.receiveAsFlow()
 
   private val _lockStatusError = MutableStateFlow<String?>(null)
   val lockStatusError: StateFlow<String?> = _lockStatusError.asStateFlow()
@@ -894,15 +909,42 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun setAutoBackupEncryption(enabled: Boolean, passphrase: String?) {
-    viewModelScope.launch {
-      val wrapped = if (enabled && !passphrase.isNullOrBlank()) {
-        withContext(Dispatchers.IO) { KeystorePassphraseVault.wrap(passphrase) }
-      } else {
-        null
+  /**
+   * Enables or disables SAF auto-backup encryption on [viewModelScope], failing closed if Keystore
+   * wrapping fails and emitting status notifications through [userMessages].
+   *
+   * Ownership of [passphrase] transfers to this method: the array is zeroed on completion,
+   * failure, or cancellation (best-effort because UI `String` state still resides on the heap).
+   */
+  fun setAutoBackupEncryption(enabled: Boolean, passphrase: CharArray?) {
+    inFlightEncryptionUpdates.update { it + 1 }
+    val job = viewModelScope.launch {
+      val result = autoBackupEncryptionUpdater.update(enabled, passphrase)
+      result.onFailure { err ->
+        Log.w(TAG, "Failed to update auto-backup encryption", err)
       }
-      prefsRepo.setAutoBackupEncryption(enabled && wrapped != null, wrapped)
+      _userMessages.trySend(formatAutoBackupEncryptionMessage(enabled, result))
     }
+    // Also clean up and release the busy flag if the job is cancelled before entering its body.
+    job.invokeOnCompletion {
+      passphrase?.fill('\u0000')
+      inFlightEncryptionUpdates.update { count ->
+        check(count > 0) { "inFlightEncryptionUpdates underflow" }
+        count - 1
+      }
+    }
+  }
+
+  private fun formatAutoBackupEncryptionMessage(
+    enabled: Boolean,
+    result: Result<Unit>,
+  ): String = when {
+    enabled && result.isSuccess -> "自動バックアップのAES暗号化を有効にしました"
+    !enabled && result.isSuccess -> "自動暗号化をオフにしました"
+    enabled && result.exceptionOrNull() is CharacterCodingException ->
+      "使用できない文字が含まれています"
+    enabled -> "自動バックアップの暗号化設定に失敗しました"
+    else -> "自動暗号化の設定変更に失敗しました"
   }
 
   suspend fun runSafAutoBackupNow(): SafBackupResult =
@@ -1012,4 +1054,8 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
         options = options,
       )
     }
+
+  companion object {
+    private const val TAG = "MoodYouViewModel"
+  }
 }

@@ -65,7 +65,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.ui.MoodYouViewModel
 import io.github.haukist.moodyou.ui.components.PinEntryOutcome
@@ -325,6 +328,17 @@ fun MoodYouApp(
     if (lockState == AppLockState.UNLOCKED && preferences.recoveredFromCorruption) {
       snackbarHostState.showSnackbar("設定の破損を検出し初期化しました。PINや自動バックアップ設定をご確認ください。")
       viewModel.acknowledgeCorruptionRecovery()
+    }
+  }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  LaunchedEffect(viewModel, lifecycleOwner, lockState) {
+    if (lockState == AppLockState.UNLOCKED) {
+      lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        viewModel.userMessages.collect { message ->
+          snackbarHostState.showSnackbar(message)
+        }
+      }
     }
   }
 
