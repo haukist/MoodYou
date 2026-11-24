@@ -2,6 +2,8 @@ package io.github.haukist.moodyou.ui.screens.editor
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,6 +77,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,12 +89,17 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,14 +131,23 @@ import io.github.haukist.moodyou.ui.components.VoiceMemoPlayerBar
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val TAG = "EntryEditorScreen"
 
 @OptIn(
   ExperimentalMaterial3Api::class,
@@ -146,48 +165,100 @@ fun EntryEditorScreen(
   loadExisting: suspend (Long) -> EntryWithDetails?,
   onToggleGroupCollapsed: (Long, Boolean) -> Unit,
   onQuickAddActivity: (Long, String, String) -> Unit,
-  onSave: suspend (
-    entryId: Long?,
-    moodId: Long,
-    timestampUtc: Long,
-    logicalDate: LocalDate,
-    noteTitle: String,
-    noteText: String,
-    isFavorite: Boolean,
-    activityIds: Set<Long>,
-    scaleValues: Map<Long, Int>,
-    photos: List<EntryPhotoEntity>,
-    voiceMemos: List<EntryVoiceMemoEntity>,
-  ) -> Long,
+  onSubmitSave: (sessionKey: String, request: EntrySaveRequest) -> Unit,
   onBack: () -> Unit,
   preselectedActivityIds: Set<Long> = emptySet(),
   preselectedMoodId: Long? = null,
   requestNonce: Long = 0L,
+  stackEntryId: Long = 0L,
   scales: List<ScaleEntity> = emptyList(),
   templates: List<WritingTemplateEntity> = emptyList(),
   voiceMemoController: VoiceMemoController? = null,
+  saveState: EditorSaveState = EditorSaveState.IDLE,
+  onConsumeSaveState: (sessionKey: String) -> Unit = {},
+  onDeleteDraftMedia: (Collection<String>) -> Unit = {},
+  externalControl: EditorExternalControl = EditorExternalControl(),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val snackbarHostState = remember { SnackbarHostState() }
   val palette = LocalMoodPalette.current
-  val isEditing = entryId != null && entryId > 0L
+  val editingEntryId = entryId?.takeIf { it > 0L }
+  val isEditing = editingEntryId != null
+  val sessionKey = remember(stackEntryId, entryId, initialDate, preselectedActivityIds, preselectedMoodId, requestNonce) {
+    buildEditorSessionKey(
+      EditorSessionParams(
+        entryId = entryId,
+        initialDate = initialDate,
+        preselectedActivityIds = preselectedActivityIds,
+        preselectedMoodId = preselectedMoodId,
+        requestNonce = requestNonce,
+        stackEntryId = stackEntryId,
+      )
+    )
+  }
+  val latestOnStatusChanged by rememberUpdatedState(externalControl.onStatusChanged)
+  val latestOnDiscardResult by rememberUpdatedState(externalControl.onDiscardResult)
+  val latestOnConsumeSaveState by rememberUpdatedState(onConsumeSaveState)
+  val latestOnDeleteDraftMedia by rememberUpdatedState(onDeleteDraftMedia)
+  val latestOnBack by rememberUpdatedState(onBack)
+  val initialExternalDiscardNonce = remember(sessionKey) { externalControl.discardNonce }
+  var lastHandledDiscardNonce by remember(sessionKey) {
+    mutableLongStateOf(initialExternalDiscardNonce)
+  }
 
-  val nowTime = remember { LocalTime.now() }
-  var logicalDate by remember(initialDate) { mutableStateOf(initialDate) }
-  var hour by remember { mutableIntStateOf(nowTime.hour) }
-  var minute by remember { mutableIntStateOf(nowTime.minute) }
-  var selectedMoodId by remember(preselectedMoodId, requestNonce) { mutableStateOf(preselectedMoodId) }
-  var selectedActivityIds by remember(preselectedActivityIds) {
+  val nowTime = remember(sessionKey) { LocalTime.now() }
+  var logicalDate by rememberSaveable(sessionKey, stateSaver = LocalDateSaver) {
+    mutableStateOf(initialDate)
+  }
+  var hour by rememberSaveable(sessionKey) { mutableIntStateOf(nowTime.hour) }
+  var minute by rememberSaveable(sessionKey) { mutableIntStateOf(nowTime.minute) }
+  var selectedMoodId by rememberSaveable(sessionKey) { mutableStateOf(preselectedMoodId) }
+  var selectedActivityIds by rememberSaveable(sessionKey, stateSaver = LongSetSaver) {
     mutableStateOf(preselectedActivityIds)
   }
-  var scaleValues by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
-  var attachedPhotos by remember { mutableStateOf<List<EntryPhotoEntity>>(emptyList()) }
-  var attachedVoiceMemos by remember { mutableStateOf<List<EntryVoiceMemoEntity>>(emptyList()) }
-  var isRecordingAudio by remember { mutableStateOf(false) }
-  var noteTitle by remember { mutableStateOf("") }
-  var noteText by remember { mutableStateOf("") }
-  var isFavorite by remember { mutableStateOf(false) }
-  var showAfterMidnightBanner by remember {
+  var scaleValues by rememberSaveable(sessionKey, stateSaver = LongIntMapSaver) {
+    mutableStateOf(emptyMap())
+  }
+  var attachedPhotos by rememberSaveable(sessionKey, stateSaver = EntryPhotoListSaver) {
+    mutableStateOf(emptyList())
+  }
+  var attachedVoiceMemos by rememberSaveable(sessionKey, stateSaver = EntryVoiceMemoListSaver) {
+    mutableStateOf(emptyList())
+  }
+  var newlyCreatedMediaPaths by rememberSaveable(sessionKey, stateSaver = StringListSaver) {
+    mutableStateOf(emptyList())
+  }
+  var isRecordingAudio by remember(sessionKey) { mutableStateOf(false) }
+  var noteTitle by rememberSaveable(sessionKey) { mutableStateOf("") }
+  var noteText by rememberSaveable(sessionKey) { mutableStateOf("") }
+  var isFavorite by rememberSaveable(sessionKey) { mutableStateOf(false) }
+  var hasLoadedExisting by rememberSaveable(sessionKey) { mutableStateOf(!isEditing) }
+  var loadState by rememberSaveable(sessionKey) {
+    mutableStateOf(if (isEditing) EditorLoadState.LOADING else EditorLoadState.READY)
+  }
+  var initialSnapshot by rememberSaveable(sessionKey, stateSaver = EditorDraftSnapshotSaver) {
+    mutableStateOf(
+      if (isEditing) {
+        null
+      } else {
+        EditorDraft(
+          logicalDate = initialDate,
+          hour = hour,
+          minute = minute,
+          moodId = preselectedMoodId,
+          activityIds = preselectedActivityIds,
+          scaleValues = emptyMap(),
+          photos = emptyList(),
+          voiceMemos = emptyList(),
+          noteTitle = "",
+          noteText = "",
+          isFavorite = false,
+        ).toSnapshot()
+      }
+    )
+  }
+  var showAfterMidnightBanner by rememberSaveable(sessionKey) {
     mutableStateOf(
       !isEditing &&
         askAfterMidnight &&
@@ -202,29 +273,145 @@ fun EntryEditorScreen(
   var pendingTemplateConfirm by remember { mutableStateOf<WritingTemplateEntity?>(null) }
   var previewPhotoPath by remember { mutableStateOf<String?>(null) }
   var quickAddGroup by remember { mutableStateOf<ActivityGroupEntity?>(null) }
-  var isSaving by remember { mutableStateOf(false) }
+  var showDiscardConfirm by rememberSaveable(sessionKey) { mutableStateOf(false) }
+  var isImportingPhotos by remember(sessionKey) { mutableStateOf(false) }
+  var importJob by remember(sessionKey) { mutableStateOf<Job?>(null) }
+  var loadAttempt by remember(sessionKey) { mutableIntStateOf(0) }
+  var isDiscarding by remember(sessionKey) { mutableStateOf(false) }
+  var hasExited by rememberSaveable(sessionKey) { mutableStateOf(false) }
+  val isSaving = saveState == EditorSaveState.SAVING || saveState == EditorSaveState.SUCCEEDED
+
+  val canEditContent = !isSaving &&
+    !hasExited &&
+    !isDiscarding &&
+    !isImportingPhotos &&
+    loadState == EditorLoadState.READY
+
+  val currentDraft: () -> EditorDraft = {
+    EditorDraft(
+      logicalDate = logicalDate,
+      hour = hour,
+      minute = minute,
+      moodId = selectedMoodId,
+      activityIds = selectedActivityIds,
+      scaleValues = scaleValues,
+      photos = attachedPhotos,
+      voiceMemos = attachedVoiceMemos,
+      noteTitle = noteTitle,
+      noteText = noteText,
+      isFavorite = isFavorite,
+    )
+  }
+
+  val finishActiveRecording: () -> Unit = {
+    if (isRecordingAudio && voiceMemoController != null) {
+      voiceMemoController.stopRecording(discard = false)?.let { (relPath, dur) ->
+        attachedVoiceMemos = attachedVoiceMemos + EntryVoiceMemoEntity(
+          entryId = editingEntryId ?: 0L,
+          relativePath = relPath,
+          durationMs = dur,
+          createdAt = System.currentTimeMillis(),
+        )
+        newlyCreatedMediaPaths = newlyCreatedMediaPaths + relPath
+      }
+      isRecordingAudio = false
+    }
+  }
+
+  val deleteIfNewlyCreated: (String) -> Unit = { relativePath ->
+    if (relativePath in newlyCreatedMediaPaths) {
+      newlyCreatedMediaPaths = newlyCreatedMediaPaths - relativePath
+      latestOnDeleteDraftMedia(listOf(relativePath))
+    }
+  }
+
+  suspend fun performDiscard(): Boolean {
+    return try {
+      importJob?.cancelAndJoin()
+      if (isRecordingAudio) {
+        voiceMemoController?.stopRecording(discard = true)
+        isRecordingAudio = false
+      }
+      voiceMemoController?.stopPlayback()
+      val paths = newlyCreatedMediaPaths.toSet()
+      if (paths.isNotEmpty()) {
+        withContext(NonCancellable + Dispatchers.IO) {
+          paths.forEach { MediaStorageHelper.deleteRelativeFile(context, it) }
+        }
+      }
+      attachedPhotos = attachedPhotos.filterNot { it.relativePath in paths }
+      attachedVoiceMemos = attachedVoiceMemos.filterNot { it.relativePath in paths }
+      newlyCreatedMediaPaths = emptyList()
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to discard draft media", e)
+      false
+    }
+  }
 
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickMultipleVisualMedia(5),
   ) { uris ->
-    if (uris.isEmpty()) return@rememberLauncherForActivityResult
-    scope.launch {
-      val added = uris.mapNotNull { uri ->
-        MediaStorageHelper.importPhotoFromUri(context, uri)?.let { imported ->
-          EntryPhotoEntity(
-            entryId = entryId ?: 0L,
-            relativePath = imported.relativePath,
-            width = imported.width,
-            height = imported.height,
-            sortOrder = attachedPhotos.size,
-            createdAt = System.currentTimeMillis(),
-          )
+    if (uris.isEmpty() || !canEditContent) return@rememberLauncherForActivityResult
+    isImportingPhotos = true
+    val job = scope.launch {
+      var failedCount = 0
+      val added = mutableListOf<EntryPhotoEntity>()
+      val createdInBatch = mutableListOf<String>()
+      var committed = false
+      try {
+        val baseOrder = attachedPhotos.size
+        uris.forEach { uri ->
+          ensureActive()
+          val imported = withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { MediaStorageHelper.importPhotoFromUri(context, uri) }
+              .onFailure { Log.w(TAG, "Failed to import photo", it) }
+              .getOrNull()
+          }
+          if (!isActive) {
+            if (imported != null) {
+              withContext(NonCancellable + Dispatchers.IO) {
+                MediaStorageHelper.deleteRelativeFile(context, imported.relativePath)
+              }
+            }
+            ensureActive()
+          }
+          if (imported == null) {
+            failedCount++
+          } else {
+            added += EntryPhotoEntity(
+              entryId = editingEntryId ?: 0L,
+              relativePath = imported.relativePath,
+              width = imported.width,
+              height = imported.height,
+              sortOrder = baseOrder + added.size,
+              createdAt = System.currentTimeMillis(),
+            )
+            createdInBatch += imported.relativePath
+          }
         }
-      }
-      if (added.isNotEmpty()) {
-        attachedPhotos = attachedPhotos + added
+        if (added.isNotEmpty()) {
+          attachedPhotos = attachedPhotos + added
+          newlyCreatedMediaPaths = newlyCreatedMediaPaths + createdInBatch
+        }
+        committed = true
+        if (failedCount > 0) {
+          snackbarHostState.showSnackbar("${failedCount}件の写真の読み込みに失敗しました")
+        }
+      } catch (e: CancellationException) {
+        if (!committed && createdInBatch.isNotEmpty()) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            createdInBatch.forEach { MediaStorageHelper.deleteRelativeFile(context, it) }
+          }
+        }
+        throw e
+      } finally {
+        isImportingPhotos = false
       }
     }
+    importJob = job
   }
 
   val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -242,29 +429,135 @@ fun EntryEditorScreen(
       if (isRecordingAudio) {
         voiceMemoController?.stopRecording(discard = true)
       }
+      voiceMemoController?.stopPlayback()
     }
   }
 
-  LaunchedEffect(entryId) {
-    if (entryId != null && entryId > 0L) {
-      loadExisting(entryId)?.let { existing ->
-        logicalDate = LogicalDateHelper.parseDate(existing.entry.logicalDate)
-        val ldt = Instant.ofEpochMilli(existing.entry.timestampUtc)
-          .atZone(ZoneId.systemDefault())
-          .toLocalTime()
-        hour = ldt.hour
-        minute = ldt.minute
-        selectedMoodId = existing.mood.id
-        selectedActivityIds = existing.activities.map { it.id }.toSet()
-        scaleValues = existing.scaleValues.associate { it.scaleId to it.value }
-        attachedPhotos = existing.photos
-        attachedVoiceMemos = existing.voiceMemos
-        noteTitle = existing.entry.noteTitle
-        noteText = existing.entry.noteText
-        isFavorite = existing.entry.isFavorite
+  LaunchedEffect(sessionKey, loadAttempt) {
+    if (editingEntryId != null && !hasLoadedExisting) {
+      loadState = EditorLoadState.LOADING
+      val loadedDraft = try {
+        loadExisting(editingEntryId)?.toEditorDraft()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Failed to load entry $editingEntryId", e)
+        loadState = EditorLoadState.FAILED
+        return@LaunchedEffect
+      }
+      if (loadedDraft == null) {
+        loadState = EditorLoadState.NOT_FOUND
+        return@LaunchedEffect
+      }
+      logicalDate = loadedDraft.logicalDate
+      hour = loadedDraft.hour
+      minute = loadedDraft.minute
+      selectedMoodId = loadedDraft.moodId
+      selectedActivityIds = loadedDraft.activityIds
+      scaleValues = loadedDraft.scaleValues
+      attachedPhotos = loadedDraft.photos
+      attachedVoiceMemos = loadedDraft.voiceMemos
+      noteTitle = loadedDraft.noteTitle
+      noteText = loadedDraft.noteText
+      isFavorite = loadedDraft.isFavorite
+      initialSnapshot = loadedDraft.toSnapshot()
+      hasLoadedExisting = true
+      loadState = EditorLoadState.READY
+    } else if (hasLoadedExisting && loadState == EditorLoadState.LOADING) {
+      loadState = EditorLoadState.READY
+    }
+  }
+
+  val hasUnsavedChanges by remember(sessionKey) {
+    derivedStateOf {
+      hasUnsavedEditorChanges(
+        initial = initialSnapshot,
+        current = currentDraft().toSnapshot(),
+        isRecordingAudio = isRecordingAudio,
+        isImportingMedia = isImportingPhotos,
+        loadState = loadState,
+      )
+    }
+  }
+
+  val draftStatus = when {
+    isSaving -> EditorDraftStatus.SAVING
+    hasUnsavedChanges -> EditorDraftStatus.DIRTY
+    else -> EditorDraftStatus.CLEAN
+  }
+
+  SideEffect {
+    latestOnStatusChanged(draftStatus)
+  }
+
+  LaunchedEffect(sessionKey, saveState) {
+    when (saveState) {
+      EditorSaveState.SUCCEEDED -> {
+        newlyCreatedMediaPaths = emptyList()
+        hasExited = true
+        voiceMemoController?.stopPlayback()
+        latestOnConsumeSaveState(sessionKey)
+        latestOnBack()
+      }
+      EditorSaveState.FAILED -> {
+        latestOnConsumeSaveState(sessionKey)
+        scope.launch {
+          snackbarHostState.showSnackbar("保存に失敗しました。もう一度お試しください。")
+        }
+      }
+      EditorSaveState.IDLE, EditorSaveState.SAVING -> Unit
+    }
+  }
+
+  LaunchedEffect(externalControl.discardNonce) {
+    if (externalControl.discardNonce <= lastHandledDiscardNonce) {
+      if (externalControl.discardNonce > initialExternalDiscardNonce) {
+        latestOnDiscardResult(false)
+      }
+      return@LaunchedEffect
+    }
+    lastHandledDiscardNonce = externalControl.discardNonce
+    if (hasExited || isDiscarding || isSaving) {
+      latestOnDiscardResult(false)
+      return@LaunchedEffect
+    }
+    isDiscarding = true
+    showDiscardConfirm = false
+    scope.launch {
+      val ok = performDiscard()
+      if (ok) {
+        hasExited = true
+      } else {
+        isDiscarding = false
+      }
+      latestOnDiscardResult(ok)
+    }
+  }
+
+  val discardAndExit: () -> Unit = discard@{
+    if (hasExited || isDiscarding || isSaving) return@discard
+    showDiscardConfirm = false
+    isDiscarding = true
+    scope.launch {
+      if (performDiscard()) {
+        hasExited = true
+        latestOnBack()
+      } else {
+        isDiscarding = false
       }
     }
   }
+
+  val handleBackRequest: () -> Unit = handle@{
+    if (isSaving || hasExited || isDiscarding) return@handle
+    if (hasUnsavedChanges) {
+      showDiscardConfirm = true
+    } else {
+      discardAndExit()
+    }
+  }
+
+  BackHandler(enabled = !hasExited, onBack = handleBackRequest)
 
   // Default to "良い" (group 4) or first available mood if not yet picked
   val activeMoodSelection = selectedMoodId?.let { id -> moods.firstOrNull { it.id == id } }
@@ -278,46 +571,30 @@ fun EntryEditorScreen(
     label = "editorAccent",
   )
 
-  val triggerSave: () -> Unit = {
-    val moodToSave = activeMoodSelection
-    if (!isSaving && moodToSave != null) {
-      isSaving = true
-      if (isRecordingAudio && voiceMemoController != null) {
-        voiceMemoController.stopRecording(discard = false)?.let { (relPath, dur) ->
-          attachedVoiceMemos = attachedVoiceMemos + EntryVoiceMemoEntity(
-            entryId = entryId ?: 0L,
-            relativePath = relPath,
-            durationMs = dur,
-            createdAt = System.currentTimeMillis(),
-          )
-        }
-        isRecordingAudio = false
-      }
-      scope.launch {
-        val ts = LogicalDateHelper.combineToEpochMillis(logicalDate, hour, minute)
-        onSave(
-          entryId,
-          moodToSave.id,
-          ts,
-          logicalDate,
-          noteTitle,
-          noteText,
-          isFavorite,
-          selectedActivityIds,
-          scaleValues,
-          attachedPhotos,
-          attachedVoiceMemos,
-        )
-        onBack()
-      }
-    }
+  val canSave = canEditContent && activeMoodSelection != null
+
+  val triggerSave: () -> Unit = save@{
+    if (!canEditContent) return@save
+    val moodToSave = activeMoodSelection ?: return@save
+    finishActiveRecording()
+    val ts = LogicalDateHelper.combineToEpochMillis(logicalDate, hour, minute)
+    onSubmitSave(
+      sessionKey,
+      EntrySaveRequest(
+        entryId = editingEntryId,
+        moodId = moodToSave.id,
+        timestampUtc = ts,
+        draft = currentDraft(),
+      ),
+    )
   }
 
   Scaffold(
+    snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(onClick = handleBackRequest) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "戻る")
           }
         },
@@ -328,7 +605,10 @@ fun EntryEditorScreen(
           )
         },
         actions = {
-          IconButton(onClick = { isFavorite = !isFavorite }) {
+          IconButton(
+            enabled = canEditContent,
+            onClick = { isFavorite = !isFavorite },
+          ) {
             Icon(
               imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
               contentDescription = "お気に入り",
@@ -336,7 +616,7 @@ fun EntryEditorScreen(
             )
           }
           Button(
-            enabled = !isSaving && activeMoodSelection != null,
+            enabled = canSave,
             onClick = triggerSave,
             modifier = Modifier
               .padding(end = 12.dp)
@@ -350,7 +630,55 @@ fun EntryEditorScreen(
       )
     },
   ) { innerPadding ->
-    LazyColumn(
+    when (loadState) {
+      EditorLoadState.LOADING -> {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+          contentAlignment = Alignment.Center,
+        ) {
+          CircularProgressIndicator()
+        }
+      }
+      EditorLoadState.NOT_FOUND, EditorLoadState.FAILED -> {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .padding(32.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = if (loadState == EditorLoadState.NOT_FOUND) {
+              "記録が見つかりませんでした"
+            } else {
+              "記録の読み込みに失敗しました"
+            },
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Spacer(Modifier.height(12.dp))
+          Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (loadState == EditorLoadState.FAILED) {
+              OutlinedButton(onClick = { loadAttempt++ }) {
+                Text("再読み込み")
+              }
+            }
+            Button(
+              onClick = {
+                if (!hasExited) {
+                  hasExited = true
+                  onBack()
+                }
+              }
+            ) {
+              Text("戻る")
+            }
+          }
+        }
+      }
+      EditorLoadState.READY -> LazyColumn(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding)
@@ -844,6 +1172,7 @@ fun EntryEditorScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               FilledTonalButton(
+                enabled = canEditContent,
                 onClick = {
                   photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -859,18 +1188,11 @@ fun EntryEditorScreen(
               }
 
               OutlinedButton(
+                enabled = canEditContent || isRecordingAudio,
                 onClick = {
                   if (voiceMemoController == null) return@OutlinedButton
                   if (isRecordingAudio) {
-                    voiceMemoController.stopRecording(discard = false)?.let { (relPath, dur) ->
-                      attachedVoiceMemos = attachedVoiceMemos + EntryVoiceMemoEntity(
-                        entryId = entryId ?: 0L,
-                        relativePath = relPath,
-                        durationMs = dur,
-                        createdAt = System.currentTimeMillis(),
-                      )
-                    }
-                    isRecordingAudio = false
+                    finishActiveRecording()
                   } else {
                     val granted = ContextCompat.checkSelfPermission(
                       context,
@@ -914,7 +1236,11 @@ fun EntryEditorScreen(
                         .clickable { previewPhotoPath = photo.relativePath },
                     )
                     Surface(
-                      onClick = { attachedPhotos = attachedPhotos - photo },
+                      enabled = canEditContent,
+                      onClick = {
+                        attachedPhotos = attachedPhotos - photo
+                        deleteIfNewlyCreated(photo.relativePath)
+                      },
                       shape = CircleShape,
                       color = Color.Black.copy(alpha = 0.65f),
                       modifier = Modifier
@@ -941,7 +1267,15 @@ fun EntryEditorScreen(
                 relativePath = memo.relativePath,
                 durationMs = memo.durationMs,
                 controller = voiceMemoController,
-                onRemove = { attachedVoiceMemos = attachedVoiceMemos - memo },
+                onRemove = {
+                  if (canEditContent) {
+                    if (voiceMemoController?.playingPath == memo.relativePath) {
+                      voiceMemoController.stopPlayback()
+                    }
+                    attachedVoiceMemos = attachedVoiceMemos - memo
+                    deleteIfNewlyCreated(memo.relativePath)
+                  }
+                },
               )
             }
           }
@@ -1034,7 +1368,7 @@ fun EntryEditorScreen(
 
       item {
         Button(
-          enabled = !isSaving && activeMoodSelection != null,
+          enabled = canSave,
           onClick = triggerSave,
           shape = CircleShape,
           modifier = Modifier
@@ -1051,6 +1385,7 @@ fun EntryEditorScreen(
           )
         }
         Spacer(Modifier.height(16.dp))
+      }
       }
     }
   }
@@ -1248,6 +1583,22 @@ fun EntryEditorScreen(
     FullScreenPhotoDialog(
       relativePath = path,
       onDismiss = { previewPhotoPath = null },
+    )
+  }
+
+  if (showDiscardConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDiscardConfirm = false },
+      title = { Text("変更を破棄しますか？") },
+      text = { Text("保存されていない変更内容があります。このまま戻ると変更は失われます。") },
+      confirmButton = {
+        TextButton(onClick = discardAndExit) {
+          Text("破棄して戻る", color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDiscardConfirm = false }) { Text("編集を続ける") }
+      },
     )
   }
 }

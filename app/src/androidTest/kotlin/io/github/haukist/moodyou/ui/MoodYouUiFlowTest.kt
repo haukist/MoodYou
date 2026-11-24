@@ -226,6 +226,10 @@ class MoodYouUiFlowTest {
     }
     composeRule.onNodeWithContentDescription("戻る").performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithText("インサイトレポート").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithContentDescription("戻る").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
       composeRule.onAllNodesWithText("その他").fetchSemanticsNodes().isNotEmpty()
     }
 

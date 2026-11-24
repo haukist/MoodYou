@@ -3,6 +3,7 @@ package io.github.haukist.moodyou.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import io.github.haukist.moodyou.data.local.entity.ReminderEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.ScalePreset
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
+import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.media.VoiceMemoController
 import io.github.haukist.moodyou.data.preferences.AutoBackupFrequency
 import io.github.haukist.moodyou.data.preferences.MoodPaletteId
@@ -45,6 +47,8 @@ import io.github.haukist.moodyou.domain.MemoriesSnapshot
 import io.github.haukist.moodyou.domain.PinLockConfig
 import io.github.haukist.moodyou.domain.PinSecurityHelper
 import io.github.haukist.moodyou.ui.components.clearLocalPhotoBitmapCache
+import io.github.haukist.moodyou.ui.screens.editor.EditorSaveState
+import io.github.haukist.moodyou.ui.screens.editor.EntrySaveRequest
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.reminder.ReminderScheduler
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
@@ -53,6 +57,7 @@ import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -279,8 +284,75 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
       voiceMemos = voiceMemos,
     )
     _selectedMonth.value = YearMonth.from(logicalDate)
-    MoodYouWidgetUpdater.refreshAll(app)
+    runCatching { MoodYouWidgetUpdater.refreshAll(app) }
+      .onFailure { Log.w("MoodYouViewModel", "Widget refresh failed after save", it) }
     return savedId
+  }
+
+  private val _editorSaveStates = MutableStateFlow<Map<String, EditorSaveState>>(emptyMap())
+  val editorSaveStates: StateFlow<Map<String, EditorSaveState>> = _editorSaveStates.asStateFlow()
+
+  /** Submits an entry save on [viewModelScope] so configuration changes cannot abort persistence. */
+  fun submitEntrySave(sessionKey: String, request: EntrySaveRequest) {
+    var accepted = false
+    _editorSaveStates.update { states ->
+      val current = states[sessionKey]
+      if (current == EditorSaveState.SAVING || current == EditorSaveState.SUCCEEDED) {
+        accepted = false
+        states
+      } else {
+        accepted = true
+        states + (sessionKey to EditorSaveState.SAVING)
+      }
+    }
+    if (!accepted) return
+    viewModelScope.launch {
+      var outcome = EditorSaveState.FAILED
+      try {
+        withContext(NonCancellable) {
+          saveEntry(
+            entryId = request.entryId,
+            moodId = request.moodId,
+            timestampUtc = request.timestampUtc,
+            logicalDate = request.draft.logicalDate,
+            noteTitle = request.draft.noteTitle,
+            noteText = request.draft.noteText,
+            isFavorite = request.draft.isFavorite,
+            activityIds = request.draft.activityIds,
+            scaleValues = request.draft.scaleValues,
+            photos = request.draft.photos,
+            voiceMemos = request.draft.voiceMemos,
+          )
+        }
+        outcome = EditorSaveState.SUCCEEDED
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w("MoodYouViewModel", "Failed to save entry for session $sessionKey", e)
+      } finally {
+        _editorSaveStates.update { it + (sessionKey to outcome) }
+      }
+    }
+  }
+
+  fun clearEditorSaveState(sessionKey: String) {
+    _editorSaveStates.update { it - sessionKey }
+  }
+
+  fun clearEditorSaveStatesForEntry(stackEntryId: Long) {
+    val prefix = "${stackEntryId}_"
+    _editorSaveStates.update { states -> states.filterKeys { !it.startsWith(prefix) } }
+  }
+
+  fun deleteDraftMediaPaths(paths: Collection<String>) {
+    val snapshot = paths.toList()
+    if (snapshot.isEmpty()) return
+    viewModelScope.launch(Dispatchers.IO) {
+      snapshot.forEach { path ->
+        runCatching { MediaStorageHelper.deleteRelativeFile(app, path) }
+          .onFailure { Log.w("MoodYouViewModel", "Failed to delete draft media: $path", it) }
+      }
+    }
   }
 
   /** Quickly logs an entry for today to mark a habit goal done in 1 tap. */
