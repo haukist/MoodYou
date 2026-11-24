@@ -19,7 +19,7 @@ interface MilestoneDao {
   @Query("SELECT * FROM milestones WHERE id = :id")
   suspend fun getById(id: Long): MilestoneEntity?
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insert(milestone: MilestoneEntity): Long
 
   @Update
@@ -31,7 +31,7 @@ interface MilestoneDao {
   @Query("DELETE FROM milestones")
   suspend fun deleteAll()
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(milestones: List<MilestoneEntity>)
 
   @Query("SELECT DISTINCT cover_photo_path FROM milestones WHERE cover_photo_path IN (:paths)")

@@ -32,13 +32,13 @@ interface MoodDao {
   @Query("SELECT COUNT(*) FROM moods")
   suspend fun getMoodCount(): Int
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertMoodGroups(groups: List<MoodGroupEntity>)
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertMood(mood: MoodEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertMoods(moods: List<MoodEntity>)
 
   @Update

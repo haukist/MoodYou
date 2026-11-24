@@ -32,10 +32,10 @@ interface ActivityDao {
   @Query("SELECT COUNT(*) FROM activity_groups")
   suspend fun getGroupCount(): Int
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertGroup(group: ActivityGroupEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertGroups(groups: List<ActivityGroupEntity>)
 
   @Update
@@ -47,10 +47,10 @@ interface ActivityDao {
   @Query("UPDATE activity_groups SET is_collapsed = :collapsed WHERE id = :id")
   suspend fun setGroupCollapsed(id: Long, collapsed: Boolean)
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertActivity(activity: ActivityEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertActivities(activities: List<ActivityEntity>)
 
   @Update

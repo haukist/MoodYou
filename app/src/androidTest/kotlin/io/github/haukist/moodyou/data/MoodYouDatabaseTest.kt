@@ -21,6 +21,7 @@ import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MediaReferenceLookup
 import io.github.haukist.moodyou.data.repository.MoodYouRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +38,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeNoException
 import org.junit.Before
 import org.junit.Test
@@ -675,5 +677,155 @@ class MoodYouDatabaseTest {
     } finally {
       root.deleteRecursively()
     }
+  }
+
+  private suspend fun assertConstraintViolation(label: String, block: suspend () -> Unit) {
+    try {
+      block()
+    } catch (c: CancellationException) {
+      throw c
+    } catch (e: SQLiteConstraintException) {
+      assertTrue(
+        "$label: expected UNIQUE constraint failure, got ${e.message}",
+        e.message.orEmpty().contains("UNIQUE constraint failed"),
+      )
+      return
+    } catch (t: Throwable) {
+      throw AssertionError("$label: expected SQLiteConstraintException", t)
+    }
+    fail("$label: expected SQLiteConstraintException but no exception was thrown")
+  }
+
+  private suspend fun saveSampleEntry(
+    entryId: Long? = null,
+    moodId: Long,
+    title: String,
+    activityIds: Set<Long> = emptySet(),
+    scaleValues: Map<Long, Int> = emptyMap(),
+    photos: List<EntryPhotoEntity> = emptyList(),
+    voiceMemos: List<EntryVoiceMemoEntity> = emptyList(),
+  ): Long = repository.saveEntry(
+    entryId = entryId,
+    moodId = moodId,
+    timestampUtc = 1_795_300_000_000L,
+    logicalDate = LocalDate.of(2026, 11, 22),
+    noteTitle = title,
+    noteText = "body",
+    isFavorite = false,
+    activityIds = activityIds,
+    scaleValues = scaleValues,
+    photos = photos,
+    voiceMemos = voiceMemos,
+  )
+
+  @Test
+  fun insertDuplicatePrimaryKey_abortsAndPreservesExistingChildRows() = runTest {
+    repository.ensureInitialized()
+    val moodGroup = checkNotNull(db.moodDao().getMoodGroups().firstOrNull()) { "seed moodGroups missing" }
+    val mood = checkNotNull(db.moodDao().getAllMoods().firstOrNull()) { "seed moods missing" }
+    val activityGroup = checkNotNull(db.activityDao().getAllGroups().firstOrNull()) { "seed activityGroups missing" }
+    val activity = checkNotNull(db.activityDao().getAllActivities().firstOrNull()) { "seed activities missing" }
+    val scale = checkNotNull(repository.observeActiveScales().first().firstOrNull()) { "seed scales missing" }
+    val template = checkNotNull(repository.observeWritingTemplates().first().firstOrNull()) { "seed templates missing" }
+    val keepPhoto = "photos/keep_on_conflict.jpg"
+    val keepMemo = "voice_memos/keep_on_conflict.m4a"
+
+    val goalId = repository.addGoal(activity.id, "goal_keep", "DAILY", 1)
+    val milestoneId = repository.saveMilestone(
+      MilestoneEntity(category = "EVENT", title = "milestone_keep", targetDate = "2026-12-31", iconKey = "star"),
+    )
+    val goal = repository.observeActiveGoals().first().single { it.id == goalId }
+    val milestone = checkNotNull(db.milestoneDao().getById(milestoneId)) { "milestone missing" }
+    val reminder = checkNotNull(db.reminderDao().getAllReminders().firstOrNull()) { "seed reminders missing" }
+
+    val entryId = saveSampleEntry(
+      moodId = mood.id,
+      title = "original title",
+      activityIds = setOf(activity.id),
+      scaleValues = mapOf(scale.id to 4),
+      photos = listOf(testPhoto(keepPhoto)),
+      voiceMemos = listOf(
+        EntryVoiceMemoEntity(entryId = 0L, relativePath = keepMemo, durationMs = 500L, createdAt = 1L),
+      ),
+    )
+    val seeded = requireNotNull(repository.getEntryWithDetails(entryId)) { "entry $entryId missing" }
+
+    // Editing via saveEntry passing existing-ID child entities succeeds without PK conflict
+    saveSampleEntry(
+      entryId = entryId,
+      moodId = mood.id,
+      title = "original title",
+      activityIds = setOf(activity.id),
+      scaleValues = mapOf(scale.id to 4),
+      photos = seeded.photos,
+      voiceMemos = seeded.voiceMemos,
+    )
+    val original = requireNotNull(repository.getEntryWithDetails(entryId)) { "entry $entryId missing after edit" }
+
+    assertConstraintViolation("entry") { db.entryDao().insertEntry(original.entry.copy(noteTitle = "replaced")) }
+    assertConstraintViolation("photo") { db.entryDao().insertPhotos(listOf(original.photos.single())) }
+    assertConstraintViolation("voiceMemo") { db.entryDao().insertVoiceMemos(listOf(original.voiceMemos.single())) }
+    assertConstraintViolation("moodGroup") { db.moodDao().insertMoodGroups(listOf(moodGroup.copy(defaultKey = "hijacked"))) }
+    assertConstraintViolation("mood") { db.moodDao().insertMood(mood.copy(name = "replaced mood")) }
+    assertConstraintViolation("activityGroup") { db.activityDao().insertGroup(activityGroup.copy(name = "replaced")) }
+    assertConstraintViolation("activity") { db.activityDao().insertActivity(activity.copy(name = "replaced")) }
+    assertConstraintViolation("scale") { db.scaleDao().insertScale(scale.copy(name = "replaced scale")) }
+    assertConstraintViolation("template") { db.writingTemplateDao().insertTemplate(template.copy(title = "replaced")) }
+    assertConstraintViolation("goal") { db.goalDao().insertGoal(goal.copy(title = "replaced goal")) }
+    assertConstraintViolation("milestone") { db.milestoneDao().insert(milestone.copy(title = "replaced")) }
+    assertConstraintViolation("reminder") { db.reminderDao().insertReminder(reminder.copy(message = "replaced")) }
+
+    val preserved = requireNotNull(repository.getEntryWithDetails(entryId)) { "entry $entryId missing after conflicts" }
+    assertEquals("original title", preserved.entry.noteTitle)
+    assertEquals(listOf(keepPhoto), preserved.photos.map { it.relativePath })
+    assertEquals(listOf(keepMemo), preserved.voiceMemos.map { it.relativePath })
+    assertEquals(listOf(activity.id), preserved.activities.map { it.id })
+    val preservedScale = preserved.scaleValues.single()
+    assertEquals(scale.id, preservedScale.scaleId)
+    assertEquals(4, preservedScale.value)
+
+    assertEquals(moodGroup.defaultKey, db.moodDao().getMoodGroups().single { it.id == moodGroup.id }.defaultKey)
+    assertEquals(mood.name, db.moodDao().getAllMoods().single { it.id == mood.id }.name)
+    assertEquals(activityGroup.name, db.activityDao().getAllGroups().single { it.id == activityGroup.id }.name)
+    assertEquals(activity.name, db.activityDao().getAllActivities().single { it.id == activity.id }.name)
+    assertEquals(scale.name, repository.observeActiveScales().first().single { it.id == scale.id }.name)
+    assertEquals(template.title, repository.observeWritingTemplates().first().single { it.id == template.id }.title)
+    assertEquals(goal.title, repository.observeActiveGoals().first().single { it.id == goal.id }.title)
+    assertEquals(milestone.title, checkNotNull(db.milestoneDao().getById(milestone.id)).title)
+    assertEquals(reminder.message, checkNotNull(db.reminderDao().getReminderById(reminder.id)).message)
+  }
+
+  @Test
+  fun insertBatchConflictAndCompositeKey_abortAtomically() = runTest {
+    repository.ensureInitialized()
+    val mood = checkNotNull(db.moodDao().getAllMoods().firstOrNull()) { "seed moods missing" }
+    val scale = checkNotNull(repository.observeActiveScales().first().firstOrNull()) { "seed scales missing" }
+
+    val entryId = saveSampleEntry(moodId = mood.id, title = "existing", scaleValues = mapOf(scale.id to 5))
+    val existing = requireNotNull(repository.getEntryWithDetails(entryId)) { "entry $entryId missing" }
+
+    // Composite primary key (entry_id, scale_id) conflict aborts and keeps existing value
+    assertConstraintViolation("composite scale value") {
+      db.entryDao().insertScaleValues(listOf(existing.scaleValues.single().copy(value = 1)))
+    }
+    val intactScale = requireNotNull(repository.getEntryWithDetails(entryId)).scaleValues.single()
+    assertEquals(scale.id, intactScale.scaleId)
+    assertEquals(5, intactScale.value)
+
+    // Unwrapped Room @Insert(List) rolls back the new row on its own transaction boundary
+    assertConstraintViolation("unwrapped batch insertEntries") {
+      db.entryDao().insertEntries(listOf(existing.entry.copy(id = 0L, noteTitle = "batch_new"), existing.entry))
+    }
+    assertTrue(repository.observeAllEntries().first().none { it.entry.noteTitle == "batch_new" })
+
+    // Wrapped withTransaction also rolls back atomically
+    assertConstraintViolation("transactional batch insertEntries") {
+      db.withTransaction {
+        db.entryDao().insertEntries(listOf(existing.entry.copy(id = 0L, noteTitle = "batch_new"), existing.entry))
+      }
+    }
+    val allEntries = repository.observeAllEntries().first()
+    assertEquals(1, allEntries.size)
+    assertEquals("existing", allEntries.single().entry.noteTitle)
   }
 }

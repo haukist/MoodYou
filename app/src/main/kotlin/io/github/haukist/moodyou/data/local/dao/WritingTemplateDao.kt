@@ -19,10 +19,10 @@ interface WritingTemplateDao {
   @Query("SELECT COUNT(*) FROM writing_templates")
   suspend fun getCount(): Int
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertTemplate(template: WritingTemplateEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertTemplates(templates: List<WritingTemplateEntity>)
 
   @Update

@@ -22,10 +22,10 @@ interface GoalDao {
   @Query("SELECT * FROM goals WHERE id = :id")
   suspend fun getGoalById(id: Long): GoalEntity?
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertGoal(goal: GoalEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertGoals(goals: List<GoalEntity>)
 
   @Update

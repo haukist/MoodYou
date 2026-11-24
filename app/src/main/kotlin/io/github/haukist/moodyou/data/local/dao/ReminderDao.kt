@@ -25,10 +25,10 @@ interface ReminderDao {
   @Query("SELECT COUNT(*) FROM reminders")
   suspend fun getCount(): Int
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertReminder(reminder: ReminderEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertReminders(reminders: List<ReminderEntity>)
 
   @Update

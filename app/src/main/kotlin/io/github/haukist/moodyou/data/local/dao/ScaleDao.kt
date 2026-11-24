@@ -22,10 +22,10 @@ interface ScaleDao {
   @Query("SELECT COUNT(*) FROM scales")
   suspend fun getScaleCount(): Int
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertScale(scale: ScaleEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertScales(scales: List<ScaleEntity>)
 
   @Update

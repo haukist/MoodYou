@@ -45,10 +45,11 @@ interface EntryDao {
   @Query("SELECT * FROM entry_activities")
   suspend fun getAllCrossRefs(): List<EntryActivityCrossRef>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  // Explicit ABORT: REPLACE would DELETE conflicting rows and cascade-wipe child tables (H-6).
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertEntry(entry: EntryEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertEntries(entries: List<EntryEntity>)
 
   @Update
@@ -76,7 +77,7 @@ interface EntryDao {
   @Query("SELECT * FROM entry_scale_values")
   suspend fun getAllScaleValues(): List<EntryScaleValueEntity>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertScaleValues(values: List<EntryScaleValueEntity>)
 
   @Query("DELETE FROM entry_scale_values WHERE entry_id = :entryId")
@@ -92,7 +93,7 @@ interface EntryDao {
   @Query("SELECT * FROM entry_photos ORDER BY entry_id ASC, sort_order ASC, id ASC")
   suspend fun getAllPhotos(): List<EntryPhotoEntity>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertPhotos(photos: List<EntryPhotoEntity>)
 
   @Query("DELETE FROM entry_photos WHERE entry_id = :entryId")
@@ -108,7 +109,7 @@ interface EntryDao {
   @Query("SELECT * FROM entry_voice_memos ORDER BY entry_id ASC, id ASC")
   suspend fun getAllVoiceMemos(): List<EntryVoiceMemoEntity>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertVoiceMemos(memos: List<EntryVoiceMemoEntity>)
 
   @Query("DELETE FROM entry_voice_memos WHERE entry_id = :entryId")
