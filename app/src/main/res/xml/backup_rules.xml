@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 10-11 (API 29-30) 用 Auto Backup ルール -->
+<full-backup-content>
+    <include domain="database" path="moodyou.db" requireFlags="clientSideEncryption" />
+    <include domain="file" path="datastore/moodyou_prefs.preferences_pb" requireFlags="clientSideEncryption" />
+    <exclude domain="file" path="datastore/moodyou_device_prefs.preferences_pb" />
+    <exclude domain="file" path="photos/" />
+    <exclude domain="file" path="voice_memos/" />
+</full-backup-content>

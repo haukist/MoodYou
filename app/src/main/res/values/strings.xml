@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Mood You</string>
+    <string name="widget_quick_mood_desc">5つの気分を選んで素早く記録</string>
+    <string name="widget_mood_chart_desc">今月の気分ミニグラフと連続記録を表示</string>
+    <string name="widget_goals_desc">今日の目標進捗とワンタップ達成チェック</string>
+    <string name="widget_milestone_desc">次の大切な日までのカウントダウンを表示</string>
+</resources>

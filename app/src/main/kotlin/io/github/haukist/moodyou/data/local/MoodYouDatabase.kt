@@ -1,0 +1,200 @@
+package io.github.haukist.moodyou.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.haukist.moodyou.data.local.dao.ActivityDao
+import io.github.haukist.moodyou.data.local.dao.EntryDao
+import io.github.haukist.moodyou.data.local.dao.GoalDao
+import io.github.haukist.moodyou.data.local.dao.MilestoneDao
+import io.github.haukist.moodyou.data.local.dao.MoodDao
+import io.github.haukist.moodyou.data.local.dao.ReminderDao
+import io.github.haukist.moodyou.data.local.dao.ScaleDao
+import io.github.haukist.moodyou.data.local.dao.WritingTemplateDao
+import io.github.haukist.moodyou.data.local.entity.ActivityEntity
+import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
+import io.github.haukist.moodyou.data.local.entity.EntryActivityCrossRef
+import io.github.haukist.moodyou.data.local.entity.EntryEntity
+import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
+import io.github.haukist.moodyou.data.local.entity.EntryScaleValueEntity
+import io.github.haukist.moodyou.data.local.entity.EntryVoiceMemoEntity
+import io.github.haukist.moodyou.data.local.entity.GoalEntity
+import io.github.haukist.moodyou.data.local.entity.MilestoneEntity
+import io.github.haukist.moodyou.data.local.entity.MoodEntity
+import io.github.haukist.moodyou.data.local.entity.MoodGroupEntity
+import io.github.haukist.moodyou.data.local.entity.ReminderEntity
+import io.github.haukist.moodyou.data.local.entity.ScaleEntity
+import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
+
+@Database(
+  entities = [
+    MoodGroupEntity::class,
+    MoodEntity::class,
+    ActivityGroupEntity::class,
+    ActivityEntity::class,
+    EntryEntity::class,
+    EntryActivityCrossRef::class,
+    ReminderEntity::class,
+    ScaleEntity::class,
+    EntryScaleValueEntity::class,
+    EntryPhotoEntity::class,
+    EntryVoiceMemoEntity::class,
+    WritingTemplateEntity::class,
+    GoalEntity::class,
+    MilestoneEntity::class,
+  ],
+  version = 3,
+  exportSchema = false,
+)
+abstract class MoodYouDatabase : RoomDatabase() {
+  abstract fun moodDao(): MoodDao
+  abstract fun activityDao(): ActivityDao
+  abstract fun entryDao(): EntryDao
+  abstract fun reminderDao(): ReminderDao
+  abstract fun scaleDao(): ScaleDao
+  abstract fun writingTemplateDao(): WritingTemplateDao
+  abstract fun goalDao(): GoalDao
+  abstract fun milestoneDao(): MilestoneDao
+
+  companion object {
+    @Volatile private var instance: MoodYouDatabase? = null
+
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS milestones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            category TEXT NOT NULL,
+            title TEXT NOT NULL,
+            target_date TEXT NOT NULL,
+            icon_key TEXT NOT NULL,
+            cover_photo_path TEXT,
+            repeat_yearly INTEGER NOT NULL,
+            notify_on_day INTEGER NOT NULL,
+            notify_one_day_before INTEGER NOT NULL,
+            notify_one_week_before INTEGER NOT NULL,
+            notify_one_month_before INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_milestones_target_date ON milestones (target_date)")
+      }
+    }
+
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS scales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            name TEXT NOT NULL,
+            icon_key TEXT NOT NULL,
+            scale_type TEXT NOT NULL,
+            labels_json TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            is_archived INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS entry_scale_values (
+            entry_id INTEGER NOT NULL,
+            scale_id INTEGER NOT NULL,
+            value INTEGER NOT NULL,
+            PRIMARY KEY(entry_id, scale_id),
+            FOREIGN KEY(entry_id) REFERENCES entries(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY(scale_id) REFERENCES scales(id) ON UPDATE NO ACTION ON DELETE CASCADE
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_scale_values_entry_id ON entry_scale_values (entry_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_scale_values_scale_id ON entry_scale_values (scale_id)")
+
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS entry_photos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            entry_id INTEGER NOT NULL,
+            relative_path TEXT NOT NULL,
+            width INTEGER NOT NULL,
+            height INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY(entry_id) REFERENCES entries(id) ON UPDATE NO ACTION ON DELETE CASCADE
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_photos_entry_id ON entry_photos (entry_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_photos_created_at ON entry_photos (created_at)")
+
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS entry_voice_memos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            entry_id INTEGER NOT NULL,
+            relative_path TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY(entry_id) REFERENCES entries(id) ON UPDATE NO ACTION ON DELETE CASCADE
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_voice_memos_entry_id ON entry_voice_memos (entry_id)")
+
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS writing_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            title TEXT NOT NULL,
+            body_markdown TEXT NOT NULL,
+            icon_key TEXT NOT NULL,
+            is_builtin INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS goals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            activity_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            repeat_type TEXT NOT NULL,
+            target_count INTEGER NOT NULL,
+            reminder_hour INTEGER,
+            reminder_minute INTEGER,
+            is_archived INTEGER NOT NULL,
+            is_completed INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY(activity_id) REFERENCES activities(id) ON UPDATE NO ACTION ON DELETE CASCADE
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_goals_activity_id ON goals (activity_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_goals_sort_order ON goals (sort_order)")
+      }
+    }
+
+    fun getInstance(context: Context): MoodYouDatabase {
+      return instance ?: synchronized(this) {
+        instance ?: Room.databaseBuilder(
+          context.applicationContext,
+          MoodYouDatabase::class.java,
+          "moodyou.db",
+        )
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+          .build()
+          .also { instance = it }
+      }
+    }
+  }
+}

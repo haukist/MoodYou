@@ -1,0 +1,244 @@
+package io.github.haukist.moodyou.ui.screens.more
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.github.haukist.moodyou.data.importer.DaylioImportPreview
+import io.github.haukist.moodyou.data.importer.DaylioImportResult
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DaylioImportScreen(
+  onPreviewImport: suspend (ByteArray) -> DaylioImportPreview,
+  onExecuteMergeImport: suspend (DaylioImportPreview) -> DaylioImportResult,
+  onShowMessage: (String) -> Unit,
+  onBack: () -> Unit,
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+
+  var selectedFileName by remember { mutableStateOf<String?>(null) }
+  var preview by remember { mutableStateOf<DaylioImportPreview?>(null) }
+  var result by remember { mutableStateOf<DaylioImportResult?>(null) }
+  var isBusy by remember { mutableStateOf(false) }
+
+  val filePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      isBusy = true
+      result = null
+      scope.launch {
+        runCatching {
+          val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("ファイルを読み込めませんでした")
+          selectedFileName = uri.lastPathSegment
+          onPreviewImport(bytes)
+        }.onSuccess { parsed ->
+          preview = parsed
+        }.onFailure { err ->
+          onShowMessage("ファイル解析に失敗しました: ${err.message}")
+        }
+        isBusy = false
+      }
+    }
+  }
+
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        navigationIcon = {
+          IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "戻る")
+          }
+        },
+        title = { Text("Daylio からインポート", fontWeight = FontWeight.Bold) },
+      )
+    },
+  ) { innerPadding ->
+    LazyColumn(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      item(key = "daylio_intro") {
+        Surface(
+          shape = RoundedCornerShape(28.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = "Daylio CSV / .daylio バックアップを取り込む",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "既存の Mood You の記録は削除せず、重複する日時・内容の記録をスキップして安全にマージします。",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(
+              onClick = { filePicker.launch(arrayOf("*/*")) },
+              enabled = !isBusy,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Rounded.FileUpload, contentDescription = null)
+              Spacer(Modifier.width(8.dp))
+              Text(selectedFileName?.let { "別のファイルを選択 ($it)" } ?: "CSV または .daylio ファイルを選択")
+            }
+          }
+        }
+      }
+
+      preview?.let { p ->
+        item(key = "daylio_preview") {
+          Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text("プレビュー結果: ${p.format.displayName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+              Text("解析した総記録数: ${p.totalParsedEntries}件", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                text = "新規取り込み対象: ${p.newEntriesCount}件",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Text("重複スキップ: ${p.duplicateSkippedCount}件", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (p.photoCount > 0) {
+                Text("添付写真: ${p.photoCount}枚", style = MaterialTheme.typography.bodySmall)
+              }
+              if (p.newMoodNames.isNotEmpty()) {
+                Text("新規作成される気分: ${p.newMoodNames.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+              }
+              if (p.newActivityNames.isNotEmpty()) {
+                Text(
+                  text = "新規作成されるアクティビティ (${p.newActivityNames.size}件): ${p.newActivityNames.take(8).joinToString(", ")}",
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+              if (p.warnings.isNotEmpty()) {
+                p.warnings.forEach { warn ->
+                  Text("注意: $warn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+              }
+
+              Spacer(Modifier.height(6.dp))
+              Button(
+                onClick = {
+                  isBusy = true
+                  scope.launch {
+                    runCatching { onExecuteMergeImport(p) }
+                      .onSuccess { res ->
+                        result = res
+                        preview = null
+                        onShowMessage("取り込み完了：${res.importedEntries}件を追加しました")
+                      }
+                      .onFailure { err ->
+                        onShowMessage("取り込み失敗: ${err.message}")
+                      }
+                    isBusy = false
+                  }
+                },
+                enabled = !isBusy && p.newEntriesCount > 0,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(50.dp),
+              ) {
+                Text(if (p.newEntriesCount > 0) "${p.newEntriesCount}件をマージして取り込む" else "新規取り込み対象がありません")
+              }
+            }
+          }
+        }
+      }
+
+      result?.let { res ->
+        item(key = "daylio_result") {
+          Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Spacer(Modifier.width(12.dp))
+              Column {
+                Text(
+                  text = "インポートが完了しました",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                  text = "記録 +${res.importedEntries}件 / 重複スキップ ${res.skippedDuplicates}件 / 新規気分 +${res.createdMoods} / 新規活動 +${res.createdActivities} / 写真 +${res.importedPhotos}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,252 @@
+package io.github.haukist.moodyou.ui.screens.entries
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
+import io.github.haukist.moodyou.data.local.entity.ScaleEntity
+import io.github.haukist.moodyou.data.media.VoiceMemoController
+import io.github.haukist.moodyou.domain.MemoriesSnapshot
+import io.github.haukist.moodyou.domain.groupEntriesByLogicalDate
+import io.github.haukist.moodyou.ui.components.EntryDayGroupSection
+import io.github.haukist.moodyou.ui.components.FullScreenPhotoDialog
+import io.github.haukist.moodyou.ui.components.MonthHeader
+import io.github.haukist.moodyou.ui.components.MoodBadge
+import io.github.haukist.moodyou.ui.theme.springPressScale
+import java.time.YearMonth
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun EntriesScreen(
+  yearMonth: YearMonth,
+  entries: List<EntryWithDetails>,
+  onPreviousMonth: () -> Unit,
+  onNextMonth: () -> Unit,
+  onSearchClick: () -> Unit,
+  onEntryClick: (Long) -> Unit,
+  onToggleFavorite: (EntryWithDetails) -> Unit,
+  onDeleteEntry: (Long) -> Unit,
+  onCreateTodayEntry: () -> Unit,
+  bottomContentPadding: PaddingValues,
+  modifier: Modifier = Modifier,
+  scalesById: Map<Long, ScaleEntity> = emptyMap(),
+  voiceMemoController: VoiceMemoController? = null,
+  memoriesSnapshot: MemoriesSnapshot = MemoriesSnapshot(),
+  onOpenMemories: () -> Unit = {},
+) {
+  var pendingDelete by remember { mutableStateOf<EntryWithDetails?>(null) }
+  var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+
+  Column(modifier = modifier.fillMaxSize()) {
+    MonthHeader(
+      yearMonth = yearMonth,
+      onPreviousMonth = onPreviousMonth,
+      onNextMonth = onNextMonth,
+      onSearchClick = onSearchClick,
+    )
+
+    if (entries.isEmpty()) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(horizontal = 28.dp)
+          .padding(bottomContentPadding),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+          if (memoriesSnapshot.onThisDayItems.isNotEmpty()) {
+            OnThisDayBanner(
+              count = memoriesSnapshot.onThisDayItems.size,
+              leadLabel = memoriesSnapshot.onThisDayItems.first().label,
+              onClick = onOpenMemories,
+            )
+          }
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+          ) {
+            Column(
+              modifier = Modifier.padding(28.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              MoodBadge(moodLevel = 5, size = 76.dp)
+              Spacer(Modifier.height(18.dp))
+              Text(
+                text = "この月の記録はまだありません",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(8.dp))
+              Text(
+                text = "今の気分やできたことを1タップから記録して、心の変化を見つけてみましょう。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(20.dp))
+              Button(
+                onClick = onCreateTodayEntry,
+                modifier = Modifier.springPressScale(),
+              ) {
+                Text("今日の気分を記録する")
+              }
+            }
+          }
+        }
+      }
+    } else {
+      val groupedDays = remember(entries) { groupEntriesByLogicalDate(entries) }
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+          start = 16.dp,
+          end = 16.dp,
+          top = 6.dp,
+          bottom = bottomContentPadding.calculateBottomPadding() + 92.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        if (memoriesSnapshot.onThisDayItems.isNotEmpty()) {
+          item(key = "on_this_day_banner") {
+            OnThisDayBanner(
+              count = memoriesSnapshot.onThisDayItems.size,
+              leadLabel = memoriesSnapshot.onThisDayItems.first().label,
+              onClick = onOpenMemories,
+            )
+          }
+        }
+        items(groupedDays, key = { it.logicalDate }) { group ->
+          EntryDayGroupSection(
+            group = group,
+            onEntryClick = onEntryClick,
+            onToggleFavorite = onToggleFavorite,
+            onDeleteEntry = { pendingDelete = it },
+            scalesById = scalesById,
+            voiceMemoController = voiceMemoController,
+            onPhotoClick = { previewPhotoPath = it },
+            modifier = Modifier.animateItem(
+              fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+              fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+              placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  pendingDelete?.let { target ->
+    AlertDialog(
+      onDismissRequest = { pendingDelete = null },
+      title = { Text("記録を削除しますか？") },
+      text = { Text("「${target.mood.name}」の記録を削除します。この操作は取り消せません。") },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            onDeleteEntry(target.entry.id)
+            pendingDelete = null
+          }
+        ) {
+          Text("削除", color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingDelete = null }) {
+          Text("キャンセル")
+        }
+      },
+    )
+  }
+
+  previewPhotoPath?.let { path ->
+    FullScreenPhotoDialog(
+      relativePath = path,
+      onDismiss = { previewPhotoPath = null },
+    )
+  }
+}
+
+@Composable
+private fun OnThisDayBanner(
+  count: Int,
+  leadLabel: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.secondaryContainer,
+    modifier = Modifier
+      .fillMaxWidth()
+      .springPressScale(),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.History,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "思い出・$leadLabel",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Text(
+          text = "${count}件の過去の同じ日の記録があります",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+        )
+      }
+      Spacer(Modifier.width(8.dp))
+      Icon(
+        imageVector = Icons.Rounded.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+      )
+    }
+  }
+}

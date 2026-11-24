@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Android 12+ Google Cloud Backup: E2EE 対応端末のみ許可。WorkManager DB や端末固有設定、大容量メディアは除外 -->
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="database" path="moodyou.db" />
+        <include domain="file" path="datastore/moodyou_prefs.preferences_pb" />
+        <exclude domain="file" path="datastore/moodyou_device_prefs.preferences_pb" />
+        <exclude domain="file" path="photos/" />
+        <exclude domain="file" path="voice_memos/" />
+    </cloud-backup>
+
+    <!-- 端末間直接転送（25MB 制限なし）: 日記 DB・PIN/一般設定・写真・音声を移行し、WorkManager DB と端末固有設定は除外 -->
+    <device-transfer>
+        <include domain="database" path="moodyou.db" />
+        <include domain="file" path="datastore/moodyou_prefs.preferences_pb" />
+        <include domain="file" path="photos/" />
+        <include domain="file" path="voice_memos/" />
+        <exclude domain="file" path="datastore/moodyou_device_prefs.preferences_pb" />
+    </device-transfer>
+</data-extraction-rules>

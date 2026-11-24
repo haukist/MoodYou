@@ -1,0 +1,1146 @@
+package io.github.haukist.moodyou.ui.screens.more
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CalendarViewWeek
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.EnhancedEncryption
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.haukist.moodyou.data.backup.BackupImportSummary
+import io.github.haukist.moodyou.data.backup.SafBackupResult
+import io.github.haukist.moodyou.data.preferences.AutoBackupFrequency
+import io.github.haukist.moodyou.data.preferences.MoodPaletteId
+import io.github.haukist.moodyou.data.preferences.ThemeMode
+import io.github.haukist.moodyou.data.preferences.UserPreferences
+import io.github.haukist.moodyou.data.preferences.WeekStartDay
+import io.github.haukist.moodyou.ui.components.PinLockScreen
+import io.github.haukist.moodyou.ui.theme.groupedCardShape
+import io.github.haukist.moodyou.ui.theme.moodPaletteFor
+import io.github.haukist.moodyou.ui.theme.springPressScale
+import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.OutputStream
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private enum class PinSetupStage {
+  NONE,
+  VERIFY_FOR_REMOVE,
+  ENTER_NEW,
+  CONFIRM_NEW,
+}
+
+private enum class PassphrasePurpose {
+  NONE,
+  EXPORT_ENCRYPTED,
+  AUTO_BACKUP_ENCRYPT,
+  RESTORE_ENCRYPTED,
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MoreScreen(
+  preferences: UserPreferences,
+  enabledReminderCount: Int,
+  onOpenEditMoods: () -> Unit,
+  onOpenEditActivities: () -> Unit,
+  onOpenReminders: () -> Unit,
+  onThemeModeChange: (ThemeMode) -> Unit,
+  onPaletteChange: (MoodPaletteId) -> Unit,
+  onDynamicColorChange: (Boolean) -> Unit,
+  onStartOfWeekChange: (WeekStartDay) -> Unit,
+  onAskAfterMidnightChange: (Boolean) -> Unit,
+  onSetPin: (String) -> Unit,
+  onClearPin: () -> Unit,
+  onVerifyPin: (String) -> Boolean,
+  onBiometricChange: (Boolean) -> Unit,
+  onExportBackupZip: suspend (OutputStream) -> Int,
+  onImportBackup: suspend (InputStream) -> BackupImportSummary,
+  onExportCsv: suspend (OutputStream) -> Int,
+  onShareCsv: suspend () -> Pair<android.net.Uri, Int>,
+  onShowMessage: (String) -> Unit,
+  bottomContentPadding: PaddingValues,
+  modifier: Modifier = Modifier,
+  onOpenEditScales: () -> Unit = {},
+  onOpenTemplates: () -> Unit = {},
+  onOpenPhotoGallery: () -> Unit = {},
+  onOpenReports: () -> Unit = {},
+  onOpenYearInPixels: () -> Unit = {},
+  onAmoledDarkChange: (Boolean) -> Unit = {},
+  onSaveCustomPaletteHexes: (List<Long>) -> Unit = {},
+  onOpenMemories: () -> Unit = {},
+  onOpenMilestones: () -> Unit = {},
+  onOpenAchievements: () -> Unit = {},
+  onOpenWidgets: () -> Unit = {},
+  onOpenDaylioImport: () -> Unit = {},
+  onOpenPdfExport: () -> Unit = {},
+  onExportEncryptedBackup: suspend (OutputStream, CharArray) -> Int = { _, _ -> 0 },
+  isEncryptedBackupBytes: (ByteArray) -> Boolean = { false },
+  onImportBackupBytes: suspend (ByteArray, CharArray?) -> BackupImportSummary = { _, _ ->
+    BackupImportSummary(0, 0, 0)
+  },
+  onSelectAutoBackupFolder: (String?) -> Unit = {},
+  onAutoBackupFrequencyChange: (AutoBackupFrequency) -> Unit = {},
+  onAutoBackupEncryptionChange: (Boolean, String?) -> Unit = { _, _ -> },
+  onRunSafBackupNow: suspend () -> SafBackupResult = { SafBackupResult(false, message = "未設定") },
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+
+  var showPaletteDialog by remember { mutableStateOf(false) }
+  var showCustomPaletteEditor by remember { mutableStateOf(false) }
+  var pinStage by remember { mutableStateOf(PinSetupStage.NONE) }
+  var pendingNewPin by remember { mutableStateOf("") }
+  var passphrasePurpose by remember { mutableStateOf(PassphrasePurpose.NONE) }
+  var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
+  var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+  var isRunningSafNow by remember { mutableStateOf(false) }
+
+  val canUseBiometrics = remember(context) {
+    val bm = BiometricManager.from(context)
+    bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+      BiometricManager.BIOMETRIC_SUCCESS
+  }
+
+  val exportBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/zip"),
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { stream ->
+            onExportBackupZip(stream)
+          } ?: error("出力ストリームを開けませんでした")
+        }.onSuccess { count ->
+          onShowMessage("バックアップを保存しました（記録 ${count}件）")
+        }.onFailure { err ->
+          onShowMessage("バックアップに失敗しました: ${err.message}")
+        }
+      }
+    }
+  }
+
+  val exportEncryptedLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+  ) { uri ->
+    val secret = pendingExportPassphrase
+    pendingExportPassphrase = null
+    if (uri != null && !secret.isNullOrBlank()) {
+      scope.launch {
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { stream ->
+            onExportEncryptedBackup(stream, secret.toCharArray())
+          } ?: error("出力ストリームを開けませんでした")
+        }.onSuccess { count ->
+          onShowMessage("AES暗号化バックアップを保存しました（記録 ${count}件）")
+        }.onFailure { err ->
+          onShowMessage("暗号化バックアップに失敗しました: ${err.message}")
+        }
+      }
+    }
+  }
+
+  val importBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        runCatching {
+          val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("ファイルを読み込めませんでした")
+          if (isEncryptedBackupBytes(rawBytes)) {
+            pendingRestoreBytes = rawBytes
+            passphrasePurpose = PassphrasePurpose.RESTORE_ENCRYPTED
+            null
+          } else {
+            onImportBackupBytes(rawBytes, null)
+          }
+        }.onSuccess { summary ->
+          if (summary != null) {
+            onShowMessage("復元完了：記録 ${summary.entryCount}件 / 気分 ${summary.moodCount}件")
+          }
+        }.onFailure { err ->
+          onShowMessage("復元に失敗しました: ${err.message}")
+        }
+      }
+    }
+  }
+
+  val safFolderPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocumentTree(),
+  ) { uri ->
+    if (uri != null) {
+      runCatching {
+        context.contentResolver.takePersistableUriPermission(
+          uri,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+      }
+      onSelectAutoBackupFolder(uri.toString())
+      onShowMessage("自動バックアップ先フォルダを設定しました")
+    }
+  }
+
+  val exportCsvLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("text/csv"),
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { stream ->
+            onExportCsv(stream)
+          } ?: error("CSV出力ストリームを開けませんでした")
+        }.onSuccess { count ->
+          onShowMessage("CSVを保存しました（${count}件）")
+        }.onFailure { err ->
+          onShowMessage("CSV出力に失敗しました: ${err.message}")
+        }
+      }
+    }
+  }
+
+  Column(modifier = modifier.fillMaxSize()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .statusBarsPadding()
+        .padding(horizontal = 20.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "その他・設定",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+
+    LazyColumn(
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("more_list"),
+      contentPadding = PaddingValues(
+        start = 16.dp,
+        end = 16.dp,
+        top = 4.dp,
+        bottom = bottomContentPadding.calculateBottomPadding() + 32.dp,
+      ),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      // Customization section
+      item {
+        SettingsCard(title = "カスタマイズ") {
+          SettingsLinkRow(
+            icon = Icons.Rounded.Mood,
+            title = "気分を編集",
+            subtitle = "カスタム気分の追加・名前の変更・アーカイブ",
+            onClick = onOpenEditMoods,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.AutoMirrored.Rounded.Label,
+            title = "アクティビティを編集",
+            subtitle = "グループやアクティビティの追加・管理",
+            onClick = onOpenEditActivities,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Tune,
+            title = "尺度 (Scales) を編集",
+            subtitle = "エネルギー・睡眠の質などの追加・管理",
+            onClick = onOpenEditScales,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Description,
+            title = "文章テンプレート",
+            subtitle = "フルノートのテンプレート作成・標準復元",
+            onClick = onOpenTemplates,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable { showPaletteDialog = true }
+              .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Palette,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text("カラーパレット", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+              Text(
+                text = preferences.paletteId.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            val p = moodPaletteFor(preferences.paletteId, preferences.customPaletteHexes)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              listOf(p.level5, p.level4, p.level3, p.level2, p.level1).forEach { col ->
+                Box(
+                  modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(col),
+                )
+              }
+            }
+          }
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Palette,
+            title = "カスタム配色を編集",
+            subtitle = "5段階の気分カラーを個別にカスタマイズ",
+            onClick = { showCustomPaletteEditor = true },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(
+                imageVector = Icons.Rounded.DarkMode,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Spacer(Modifier.width(14.dp))
+              Text("テーマモード", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(10.dp))
+            val modes = listOf(
+              ThemeMode.SYSTEM to "自動",
+              ThemeMode.LIGHT to "ライト",
+              ThemeMode.DARK to "ダーク",
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              modes.forEachIndexed { idx, (mode, label) ->
+                SegmentedButton(
+                  selected = preferences.themeMode == mode,
+                  onClick = { onThemeModeChange(mode) },
+                  shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                ) {
+                  Text(label)
+                }
+              }
+            }
+          }
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsSwitchRow(
+            icon = Icons.Rounded.NightsStay,
+            title = "AMOLED ピュアブラック",
+            subtitle = "ダークテーマ時の背景を完全な黒 (#000000) にする",
+            checked = preferences.amoledDark,
+            onCheckedChange = onAmoledDarkChange,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsSwitchRow(
+            icon = Icons.Rounded.ColorLens,
+            title = "ダイナミックカラー",
+            subtitle = "壁紙に合わせた Material You 配色（Android 12+）",
+            checked = preferences.useDynamicColor,
+            onCheckedChange = onDynamicColorChange,
+          )
+        }
+      }
+
+      // Reports & Gallery section
+      item {
+        SettingsCard(title = "振り返り・インサイト") {
+          SettingsLinkRow(
+            icon = Icons.Rounded.History,
+            title = "思い出 (On This Day)",
+            subtitle = "過去の同じ日の記録とお気に入りハイライト",
+            onClick = onOpenMemories,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Event,
+            title = "大切な日 (Milestones)",
+            subtitle = "誕生日・記念日・予定のカウントダウン＆通知",
+            onClick = onOpenMilestones,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.EmojiEvents,
+            title = "実績バッジ",
+            subtitle = "全22種のマイルストーン達成状況とスター確認",
+            onClick = onOpenAchievements,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Widgets,
+            title = "ホーム画面ウィジェット",
+            subtitle = "ウィジェット追加＆1タップ即時記録設定",
+            onClick = onOpenWidgets,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.PhotoLibrary,
+            title = "フォトギャラリー",
+            subtitle = "添付した写真を月ごとに一覧閲覧",
+            onClick = onOpenPhotoGallery,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Assessment,
+            title = "週次・月次・年次レポート",
+            subtitle = "前期間比や平均気分のサマリー",
+            onClick = onOpenReports,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.GridView,
+            title = "Year in Pixels",
+            subtitle = "1年365日の気分をピクセルマップで表示",
+            onClick = onOpenYearInPixels,
+          )
+        }
+      }
+
+      // Habits & Calendar settings
+      item {
+        SettingsCard(title = "継続・表示設定") {
+          SettingsLinkRow(
+            icon = Icons.Rounded.Notifications,
+            title = "リマインダー設定",
+            subtitle = if (enabledReminderCount > 0) "${enabledReminderCount}件のリマインダーが有効" else "未設定・オフ",
+            onClick = onOpenReminders,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.CalendarViewWeek,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+              text = "週の始まり",
+              style = MaterialTheme.typography.bodyLarge,
+              fontWeight = FontWeight.Medium,
+              modifier = Modifier.weight(1f),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              WeekStartDay.entries.forEach { day ->
+                FilterChip(
+                  selected = preferences.startOfWeek == day,
+                  onClick = { onStartOfWeekChange(day) },
+                  label = { Text(day.displayName) },
+                )
+              }
+            }
+          }
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsSwitchRow(
+            icon = Icons.Rounded.NightsStay,
+            title = "深夜以降の記録確認",
+            subtitle = "0時〜4時の記録時に「昨日分」への変更を提案",
+            checked = preferences.askAfterMidnight,
+            onCheckedChange = onAskAfterMidnightChange,
+          )
+        }
+      }
+
+      // Security section
+      item {
+        SettingsCard(title = "プライバシー・ロック") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                pinStage = if (preferences.isPinLockEnabled) {
+                  PinSetupStage.VERIFY_FOR_REMOVE
+                } else {
+                  PinSetupStage.ENTER_NEW
+                }
+              }
+              .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Lock,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text("PINロック", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+              Text(
+                text = if (preferences.isPinLockEnabled) "有効（タップして解除）" else "オフ（4桁PINを設定）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+          }
+
+          if (preferences.isPinLockEnabled) {
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            SettingsSwitchRow(
+              icon = Icons.Rounded.Fingerprint,
+              title = "生体認証でロック解除",
+              subtitle = if (canUseBiometrics) "指紋・顔認証を使って素早く解除" else "この端末では生体認証を利用できません",
+              checked = preferences.biometricEnabled,
+              enabled = canUseBiometrics,
+              onCheckedChange = onBiometricChange,
+            )
+          }
+        }
+      }
+
+      // Backup & Export section
+      item {
+        SettingsCard(title = "バックアップとエクスポート") {
+          val dateTag = remember { LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) }
+          SettingsLinkRow(
+            icon = Icons.Rounded.Backup,
+            title = "バックアップを作成 (ZIP)",
+            subtitle = "全記録・気分・アクティビティ・設定を安全に保存",
+            onClick = { exportBackupLauncher.launch("moodyou_backup_$dateTag.zip") },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.EnhancedEncryption,
+            title = "パスワード暗号化バックアップ (.moodyou.enc)",
+            subtitle = "AES-256-GCM でパスワード保護したアーカイブを作成",
+            onClick = { passphrasePurpose = PassphrasePurpose.EXPORT_ENCRYPTED },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Restore,
+            title = "バックアップから復元",
+            subtitle = "ZIP / JSON / .moodyou.enc バックアップファイルを読み込み",
+            onClick = {
+              importBackupLauncher.launch(arrayOf("*/*"))
+            },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.FileUpload,
+            title = "Daylio からインポート",
+            subtitle = "CSV や .daylio バックアップから既存記録とマージ取り込み",
+            onClick = onOpenDaylioImport,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.PictureAsPdf,
+            title = "印刷用 PDF レポートを出力",
+            subtitle = "サマリー・集計・写真付きA4レポートを保存・共有",
+            onClick = onOpenPdfExport,
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Download,
+            title = "CSV ファイルを保存",
+            subtitle = "表計算ソフトで開ける UTF-8 CSV 形式で保存",
+            onClick = { exportCsvLauncher.launch("moodyou_entries_$dateTag.csv") },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsLinkRow(
+            icon = Icons.Rounded.Share,
+            title = "CSV を他のアプリへ共有",
+            subtitle = "システム共有シートでエクスポート",
+            onClick = {
+              scope.launch {
+                runCatching { onShareCsv() }
+                  .onSuccess { (uri, _) ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                      type = "text/csv"
+                      putExtra(Intent.EXTRA_STREAM, uri)
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "CSVを共有"))
+                  }
+                  .onFailure { err ->
+                    onShowMessage("共有準備に失敗しました: ${err.message}")
+                  }
+              }
+            },
+          )
+        }
+      }
+
+      // Open SAF Auto-Backup section
+      item {
+        SettingsCard(title = "自動バックアップ (SAF / Nextcloud・Syncthing 連携)") {
+          SettingsLinkRow(
+            icon = Icons.Rounded.FolderOpen,
+            title = if (preferences.autoBackupFolderUri.isNullOrBlank()) "バックアップ先フォルダを選択"
+            else "バックアップ先フォルダを変更",
+            subtitle = preferences.autoBackupFolderUri?.let { uri ->
+              "設定済み (${uri.substringAfterLast('/').take(28)}) ・ 最新5世代を保持"
+            } ?: "任意のローカル／Syncthing／Nextcloudフォルダを選択",
+            onClick = { safFolderPicker.launch(null) },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(
+                imageVector = Icons.Rounded.CloudSync,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Spacer(Modifier.width(14.dp))
+              Text("自動実行スケジュール", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(10.dp))
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              AutoBackupFrequency.entries.forEachIndexed { idx, freq ->
+                SegmentedButton(
+                  selected = preferences.autoBackupFrequency == freq,
+                  onClick = { onAutoBackupFrequencyChange(freq) },
+                  shape = SegmentedButtonDefaults.itemShape(index = idx, count = AutoBackupFrequency.entries.size),
+                ) {
+                  Text(freq.displayName, maxLines = 1)
+                }
+              }
+            }
+          }
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsSwitchRow(
+            icon = Icons.Rounded.EnhancedEncryption,
+            title = "自動バックアップを AES 暗号化",
+            subtitle = "パスフレーズは Android Keystore で端末内に保護",
+            checked = preferences.autoBackupEncryptEnabled,
+            onCheckedChange = { wantEnable ->
+              if (wantEnable) {
+                passphrasePurpose = PassphrasePurpose.AUTO_BACKUP_ENCRYPT
+              } else {
+                onAutoBackupEncryptionChange(false, null)
+                onShowMessage("自動暗号化をオフにしました")
+              }
+            },
+          )
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            val statusLine = buildString {
+              append(preferences.lastAutoBackupStatus ?: "未実行")
+              preferences.lastAutoBackupUtc?.let { ts ->
+                val fmt = DateTimeFormatter.ofPattern("MM/dd HH:mm")
+                  .withZone(ZoneId.systemDefault())
+                append(" (${fmt.format(Instant.ofEpochMilli(ts))})")
+              }
+            }
+            Text(
+              text = "最終ステータス: $statusLine",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+              onClick = {
+                isRunningSafNow = true
+                scope.launch {
+                  val res = onRunSafBackupNow()
+                  onShowMessage(res.message)
+                  isRunningSafNow = false
+                }
+              },
+              enabled = !isRunningSafNow && !preferences.autoBackupFolderUri.isNullOrBlank(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(if (isRunningSafNow) "保存中…" else "今すぐ SAF フォルダへ保存")
+            }
+          }
+        }
+      }
+
+      // About OSS MoodYou
+      item {
+        SettingsCard(title = "アプリについて") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Info,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(14.dp))
+            Column {
+              Text(
+                text = "Mood You (v0.3.0)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "完全ローカル保存・INTERNET権限なし・広告なし・オープンソース",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showPaletteDialog) {
+    AlertDialog(
+      onDismissRequest = { showPaletteDialog = false },
+      title = { Text("カラーパレットを選択") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          MoodPaletteId.entries.forEachIndexed { idx, paletteId ->
+            val p = moodPaletteFor(paletteId, preferences.customPaletteHexes)
+            val selected = preferences.paletteId == paletteId
+            Surface(
+              onClick = {
+                onPaletteChange(paletteId)
+                showPaletteDialog = false
+              },
+              shape = groupedCardShape(
+                index = idx,
+                count = MoodPaletteId.entries.size,
+                outerRadius = 16.dp,
+                innerRadius = 6.dp,
+              ),
+              color = if (selected) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier
+                .fillMaxWidth()
+                .springPressScale(),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = paletteId.displayName,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                  listOf(p.level5, p.level4, p.level3, p.level2, p.level1).forEach { col ->
+                    Box(
+                      modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(col),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPaletteDialog = false }) { Text("閉じる") }
+      },
+    )
+  }
+
+  if (showCustomPaletteEditor) {
+    var draftHexes by remember(preferences.customPaletteHexes) {
+      mutableStateOf(preferences.customPaletteHexes)
+    }
+    val tierTitles = listOf("Lv.5 最高", "Lv.4 良い", "Lv.3 普通", "Lv.2 悪い", "Lv.1 最悪")
+    val swatchOptions = listOf(
+      0xFF00B894L, 0xFF2EC4B6L, 0xFF6CC24AL, 0xFFF7B801L,
+      0xFFFF6B35L, 0xFFEE5253L, 0xFFEC407AL, 0xFF7E57C2L,
+      0xFF3F9BF2L, 0xFF5C6BC0L, 0xFFFF9F43L, 0xFF546E7AL,
+    )
+    AlertDialog(
+      onDismissRequest = { showCustomPaletteEditor = false },
+      title = { Text("カスタム配色を設定") },
+      text = {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          tierTitles.forEachIndexed { tierIdx, label ->
+            val currentHex = draftHexes.getOrElse(tierIdx) { swatchOptions[tierIdx] }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                  modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(Color(currentHex)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+              }
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                swatchOptions.forEach { hex ->
+                  val picked = hex == currentHex
+                  Box(
+                    modifier = Modifier
+                      .size(if (picked) 28.dp else 24.dp)
+                      .clip(CircleShape)
+                      .background(Color(hex))
+                      .clickable {
+                        draftHexes = draftHexes.toMutableList().apply {
+                          if (tierIdx < size) set(tierIdx, hex)
+                        }
+                      },
+                  )
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            onSaveCustomPaletteHexes(draftHexes)
+            onPaletteChange(MoodPaletteId.CUSTOM)
+            showCustomPaletteEditor = false
+          },
+        ) { Text("保存して適用") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCustomPaletteEditor = false }) { Text("キャンセル") }
+      },
+    )
+  }
+
+  when (pinStage) {
+    PinSetupStage.NONE -> Unit
+    PinSetupStage.VERIFY_FOR_REMOVE -> {
+      PinLockScreen(
+        title = "現在のPINを入力",
+        subtitle = "PINロックを解除するために現在の4桁を入力してください",
+        onPinEntered = { candidate ->
+          val ok = onVerifyPin(candidate)
+          if (ok) {
+            onClearPin()
+            pinStage = PinSetupStage.NONE
+            onShowMessage("PINロックをオフにしました")
+          }
+          ok
+        },
+        onCancel = { pinStage = PinSetupStage.NONE },
+      )
+    }
+    PinSetupStage.ENTER_NEW -> {
+      PinLockScreen(
+        title = "新しいPINを設定",
+        subtitle = "4桁の数字を入力してください",
+        onPinEntered = { entered ->
+          pendingNewPin = entered
+          pinStage = PinSetupStage.CONFIRM_NEW
+          true
+        },
+        onCancel = { pinStage = PinSetupStage.NONE },
+      )
+    }
+    PinSetupStage.CONFIRM_NEW -> {
+      PinLockScreen(
+        title = "PINを再入力して確認",
+        subtitle = "もう一度同じ4桁を入力してください",
+        onPinEntered = { confirmed ->
+          val matched = confirmed == pendingNewPin
+          if (matched) {
+            onSetPin(confirmed)
+            pendingNewPin = ""
+            pinStage = PinSetupStage.NONE
+            onShowMessage("PINロックを有効にしました")
+          }
+          matched
+        },
+        onCancel = {
+          pendingNewPin = ""
+          pinStage = PinSetupStage.NONE
+        },
+      )
+    }
+  }
+
+  if (passphrasePurpose != PassphrasePurpose.NONE) {
+    var passphrase by remember(passphrasePurpose) { mutableStateOf("") }
+    val isRestore = passphrasePurpose == PassphrasePurpose.RESTORE_ENCRYPTED
+    AlertDialog(
+      onDismissRequest = {
+        passphrasePurpose = PassphrasePurpose.NONE
+        pendingRestoreBytes = null
+      },
+      title = {
+        Text(
+          when (passphrasePurpose) {
+            PassphrasePurpose.EXPORT_ENCRYPTED -> "暗号化バックアップのパスフレーズ"
+            PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> "自動暗号化パスフレーズを設定"
+            PassphrasePurpose.RESTORE_ENCRYPTED -> "復号パスフレーズを入力"
+            PassphrasePurpose.NONE -> ""
+          }
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = if (isRestore) {
+              "暗号化バックアップ (.moodyou.enc) を復号するためのパスフレーズを入力してください。"
+            } else {
+              "復元時に必要なパスフレーズ（4文字以上）を入力してください。忘れると復号できません。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = passphrase,
+            onValueChange = { passphrase = it },
+            label = { Text("パスフレーズ") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val secret = passphrase
+            val purpose = passphrasePurpose
+            passphrasePurpose = PassphrasePurpose.NONE
+            when (purpose) {
+              PassphrasePurpose.EXPORT_ENCRYPTED -> {
+                val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                pendingExportPassphrase = secret
+                exportEncryptedLauncher.launch("moodyou_backup_$dateTag.moodyou.enc")
+              }
+              PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> {
+                onAutoBackupEncryptionChange(true, secret)
+                onShowMessage("自動バックアップのAES暗号化を有効にしました")
+              }
+              PassphrasePurpose.RESTORE_ENCRYPTED -> {
+                val bytes = pendingRestoreBytes
+                pendingRestoreBytes = null
+                if (bytes != null) {
+                  scope.launch {
+                    runCatching { onImportBackupBytes(bytes, secret.toCharArray()) }
+                      .onSuccess { summary ->
+                        onShowMessage("暗号化バックアップから復元しました（記録 ${summary.entryCount}件）")
+                      }
+                      .onFailure { err ->
+                        onShowMessage("復元に失敗しました: ${err.message}")
+                      }
+                  }
+                }
+              }
+              PassphrasePurpose.NONE -> Unit
+            }
+          },
+          enabled = if (isRestore) passphrase.isNotEmpty() else passphrase.length >= 4,
+        ) {
+          Text(if (isRestore) "復号して復元" else "決定")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            passphrasePurpose = PassphrasePurpose.NONE
+            pendingRestoreBytes = null
+          }
+        ) { Text("キャンセル") }
+      },
+    )
+  }
+}
+
+@Composable
+private fun SettingsCard(
+  title: String,
+  content: @Composable () -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.Bold,
+      color = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.padding(horizontal = 8.dp),
+    )
+    Surface(
+      shape = RoundedCornerShape(28.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerLowest,
+      tonalElevation = 1.dp,
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        content()
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsLinkRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+    Spacer(Modifier.width(14.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Icon(
+      imageVector = Icons.Rounded.ChevronRight,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  enabled: Boolean = true,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(enabled = enabled) { onCheckedChange(!checked) }
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = if (enabled) MaterialTheme.colorScheme.primary
+      else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.width(14.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Switch(
+      checked = checked,
+      enabled = enabled,
+      onCheckedChange = onCheckedChange,
+    )
+  }
+}

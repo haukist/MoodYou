@@ -1,0 +1,169 @@
+package io.github.haukist.moodyou.widget
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.GlanceTheme
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.provideContent
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.material3.ColorProviders
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import io.github.haukist.moodyou.MoodYouApplication
+import io.github.haukist.moodyou.MainActivity
+import io.github.haukist.moodyou.data.local.DefaultSeedData
+import io.github.haukist.moodyou.reminder.NotificationHelper
+import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
+import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
+import io.github.haukist.moodyou.ui.theme.moodPaletteFor
+import kotlinx.coroutines.flow.first
+
+private val PARAM_MOOD_ID = ActionParameters.Key<Long>("mood_id")
+
+class QuickMoodWidget : GlanceAppWidget() {
+
+  override suspend fun provideGlance(context: Context, id: GlanceId) {
+    val app = context.applicationContext as MoodYouApplication
+    DefaultSeedData.ensureSeeded(app.database)
+    val prefs = app.preferencesRepository.getCurrent()
+    val palette = moodPaletteFor(prefs.paletteId, prefs.customPaletteHexes)
+    val moods = app.repository.observeActiveMoods().first()
+    val fiveTierMoods = (5 downTo 1).mapNotNull { tier ->
+      moods.firstOrNull { it.groupId == tier && it.isDefault }
+        ?: moods.firstOrNull { it.groupId == tier }
+    }
+
+    provideContent {
+      GlanceTheme(
+        colors = ColorProviders(
+          light = MoodYouLightColorScheme,
+          dark = MoodYouDarkColorScheme,
+        ),
+      ) {
+        Column(
+          modifier = GlanceModifier
+            .fillMaxSize()
+            .background(GlanceTheme.colors.surface)
+            .cornerRadius(24.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "今の気分は？",
+              style = TextStyle(
+                color = GlanceTheme.colors.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+              ),
+              modifier = GlanceModifier.defaultWeight(),
+            )
+            Text(
+              text = if (prefs.widgetQuickLogInstant) "1タップ記録" else "エディタ起動",
+              style = TextStyle(
+                color = GlanceTheme.colors.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+              ),
+            )
+          }
+          Spacer(GlanceModifier.height(8.dp))
+          Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            for (mood in fiveTierMoods) {
+              val bitmap = WidgetBitmapRenderer.renderMoodFaceBitmap(
+                level = mood.groupId,
+                colorArgb = palette.colorForLevel(mood.groupId).toArgb(),
+                sizePx = 96,
+              )
+              val clickAction = if (prefs.widgetQuickLogInstant) {
+                actionRunCallback<QuickMoodActionCallback>(
+                  actionParametersOf(PARAM_MOOD_ID to mood.id)
+                )
+              } else {
+                val intent = Intent(context, MainActivity::class.java).apply {
+                  flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                  putExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, true)
+                  putExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID, mood.id)
+                }
+                actionStartActivity(intent)
+              }
+              Column(
+                modifier = GlanceModifier
+                  .defaultWeight()
+                  .cornerRadius(14.dp)
+                  .clickable(clickAction)
+                  .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Image(
+                  provider = ImageProvider(bitmap),
+                  contentDescription = mood.name,
+                  modifier = GlanceModifier.size(38.dp),
+                )
+                Spacer(GlanceModifier.height(2.dp))
+                Text(
+                  text = mood.name,
+                  style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = 10.sp,
+                  ),
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+class QuickMoodActionCallback : ActionCallback {
+  override suspend fun onAction(
+    context: Context,
+    glanceId: GlanceId,
+    parameters: ActionParameters,
+  ) {
+    val moodId = parameters[PARAM_MOOD_ID] ?: return
+    val app = context.applicationContext as MoodYouApplication
+    DefaultSeedData.ensureSeeded(app.database)
+    app.repository.createQuickEntryForMood(moodId)
+    MoodYouWidgetUpdater.refreshAll(context)
+  }
+}
+
+class QuickMoodWidgetReceiver : GlanceAppWidgetReceiver() {
+  override val glanceAppWidget: GlanceAppWidget = QuickMoodWidget()
+}
