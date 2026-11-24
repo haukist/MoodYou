@@ -46,10 +46,33 @@ android {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
   }
+
+  sourceSets {
+    getByName("androidTest").assets.directories.add("$projectDir/schemas")
+  }
 }
 
 kotlin {
   jvmToolchain(17)
+}
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+class RoomSchemaDirArg(
+  @get:org.gradle.api.tasks.InputDirectory
+  @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+  val schemaDir: File,
+) : org.gradle.process.CommandLineArgumentProvider {
+  override fun asArguments(): Iterable<String> =
+    listOf("-Droom.schemaDir=${schemaDir.absolutePath}")
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  jvmArgumentProviders.add(
+    RoomSchemaDirArg(file("schemas/io.github.haukist.moodyou.data.local.MoodYouDatabase")),
+  )
 }
 
 dependencies {

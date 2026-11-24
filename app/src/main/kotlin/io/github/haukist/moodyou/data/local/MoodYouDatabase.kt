@@ -49,8 +49,8 @@ import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
     MilestoneEntity::class,
     AppMetadataEntity::class,
   ],
-  version = 4,
-  exportSchema = false,
+  version = MoodYouDatabase.DB_VERSION,
+  exportSchema = true,
 )
 abstract class MoodYouDatabase : RoomDatabase() {
   abstract fun moodDao(): MoodDao
@@ -64,6 +64,8 @@ abstract class MoodYouDatabase : RoomDatabase() {
   abstract fun appMetadataDao(): AppMetadataDao
 
   companion object {
+    internal const val DB_VERSION = 4
+
     @Volatile private var instance: MoodYouDatabase? = null
 
     // Frozen v3->v4 initial seed version; do not track future seed bumps here.
@@ -218,6 +220,13 @@ abstract class MoodYouDatabase : RoomDatabase() {
       }
     }
 
+    internal val ALL_MIGRATIONS: List<Migration>
+      get() = listOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+      )
+
     fun getInstance(context: Context): MoodYouDatabase {
       return instance ?: synchronized(this) {
         instance ?: Room.databaseBuilder(
@@ -225,7 +234,7 @@ abstract class MoodYouDatabase : RoomDatabase() {
           MoodYouDatabase::class.java,
           "moodyou.db",
         )
-          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+          .addMigrations(*ALL_MIGRATIONS.toTypedArray())
           .build()
           .also { instance = it }
       }
