@@ -38,8 +38,11 @@ import io.github.haukist.moodyou.data.preferences.UserPreferences
 import io.github.haukist.moodyou.data.preferences.WeekStartDay
 import io.github.haukist.moodyou.domain.AchievementsCalculator
 import io.github.haukist.moodyou.domain.AchievementsSummary
+import io.github.haukist.moodyou.domain.AppLockPolicy
+import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MemoriesSnapshot
+import io.github.haukist.moodyou.domain.PinLockConfig
 import io.github.haukist.moodyou.domain.PinSecurityHelper
 import io.github.haukist.moodyou.ui.components.clearLocalPhotoBitmapCache
 import io.github.haukist.moodyou.reminder.NotificationHelper
@@ -47,6 +50,7 @@ import io.github.haukist.moodyou.reminder.ReminderScheduler
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
 import io.github.haukist.moodyou.widget.MoodYouWidgetUpdater
 import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,9 +58,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
@@ -74,14 +81,19 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   private val _isReady = MutableStateFlow(false)
   val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-  private val _isLocked = MutableStateFlow(false)
-  val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+  private val _lockState = MutableStateFlow(AppLockState.LOADING)
+  val lockState: StateFlow<AppLockState> = _lockState.asStateFlow()
 
   private val _selectedMonth = MutableStateFlow(YearMonth.now())
   val selectedMonth: StateFlow<YearMonth> = _selectedMonth.asStateFlow()
 
   val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
+
+  private val lockConfig: StateFlow<PinLockConfig?> = prefsRepo.preferences
+    .map { PinLockConfig(it.isPinLockEnabled, it.pinHash, it.pinSalt) }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
   val moodGroups: StateFlow<List<MoodGroupEntity>> = repository.observeMoodGroups()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -179,19 +191,43 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   init {
     viewModelScope.launch {
-      repository.ensureInitialized()
-      val initialPrefs = prefsRepo.preferences.first()
-      _isLocked.value = initialPrefs.isPinLockEnabled
-      _isReady.value = true
-      val enabled = repository.getEnabledReminders()
-      ReminderScheduler.rescheduleAll(app, enabled)
-      MoodYouWorkScheduler.syncAutoBackupSchedule(
-        context = app,
-        frequency = initialPrefs.autoBackupFrequency,
-        hasFolder = !initialPrefs.autoBackupFolderUri.isNullOrBlank(),
-      )
-      MoodYouWorkScheduler.ensureDailyInsightsSchedule(app)
-      MoodYouWidgetUpdater.refreshAll(app)
+      lockConfig.collect { cfg ->
+        if (cfg != null) {
+          _lockState.update { AppLockPolicy.onPinConfigChanged(it, cfg) }
+        }
+      }
+    }
+    initializeApp()
+  }
+
+  fun retryInitialization() {
+    if (_lockState.value == AppLockState.ERROR) {
+      _lockState.value = AppLockState.LOADING
+      initializeApp()
+    }
+  }
+
+  private fun initializeApp() {
+    viewModelScope.launch {
+      try {
+        val initialPrefs = prefsRepo.preferences.first()
+        _lockState.value = AppLockPolicy.resolveInitialLockState(initialPrefs.isPinLockEnabled)
+        repository.ensureInitialized()
+        _isReady.value = true
+        val enabled = repository.getEnabledReminders()
+        ReminderScheduler.rescheduleAll(app, enabled)
+        MoodYouWorkScheduler.syncAutoBackupSchedule(
+          context = app,
+          frequency = initialPrefs.autoBackupFrequency,
+          hasFolder = !initialPrefs.autoBackupFolderUri.isNullOrBlank(),
+        )
+        MoodYouWorkScheduler.ensureDailyInsightsSchedule(app)
+        MoodYouWidgetUpdater.refreshAll(app)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        _lockState.value = AppLockState.ERROR
+      }
     }
   }
 
@@ -524,13 +560,17 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   fun setPin(pin: String) {
     val salt = PinSecurityHelper.generateSalt()
     val hash = PinSecurityHelper.hashPin(pin, salt)
-    viewModelScope.launch { prefsRepo.setPin(hash, salt) }
+    viewModelScope.launch {
+      prefsRepo.setPin(hash, salt)
+      MoodYouWidgetUpdater.refreshAll(app)
+    }
   }
 
   fun clearPin() {
     viewModelScope.launch {
       prefsRepo.clearPin()
-      _isLocked.value = false
+      _lockState.value = AppLockState.UNLOCKED
+      MoodYouWidgetUpdater.refreshAll(app)
     }
   }
 
@@ -539,26 +579,25 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun verifyPin(candidate: String): Boolean {
-    val prefs = preferences.value
-    val expectedHash = prefs.pinHash ?: return true
-    val salt = prefs.pinSalt ?: return true
-    return PinSecurityHelper.verifyPin(candidate, expectedHash, salt)
+    val cfg = lockConfig.value ?: return false
+    return AppLockPolicy.verifyPinFailClosed(candidate, cfg.pinHash, cfg.pinSalt)
   }
 
   fun verifyAndUnlockPin(candidate: String): Boolean {
     val ok = verifyPin(candidate)
-    if (ok) _isLocked.value = false
+    if (ok) {
+      _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
+    }
     return ok
   }
 
   fun unlockWithBiometrics() {
-    _isLocked.value = false
+    _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
   }
 
   fun lockIfPinEnabled() {
-    if (preferences.value.isPinLockEnabled) {
-      _isLocked.value = true
-    }
+    val enabled = lockConfig.value?.isPinLockEnabled ?: return
+    _lockState.update { AppLockPolicy.nextStateOnBackground(it, enabled) }
   }
 
   // SAF Auto-Backup

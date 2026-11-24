@@ -89,6 +89,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.SafBackupResult
 import io.github.haukist.moodyou.data.preferences.AutoBackupFrequency
@@ -907,56 +910,21 @@ fun MoreScreen(
     )
   }
 
-  when (pinStage) {
-    PinSetupStage.NONE -> Unit
-    PinSetupStage.VERIFY_FOR_REMOVE -> {
-      PinLockScreen(
-        title = "現在のPINを入力",
-        subtitle = "PINロックを解除するために現在の4桁を入力してください",
-        onPinEntered = { candidate ->
-          val ok = onVerifyPin(candidate)
-          if (ok) {
-            onClearPin()
-            pinStage = PinSetupStage.NONE
-            onShowMessage("PINロックをオフにしました")
-          }
-          ok
-        },
-        onCancel = { pinStage = PinSetupStage.NONE },
-      )
-    }
-    PinSetupStage.ENTER_NEW -> {
-      PinLockScreen(
-        title = "新しいPINを設定",
-        subtitle = "4桁の数字を入力してください",
-        onPinEntered = { entered ->
-          pendingNewPin = entered
-          pinStage = PinSetupStage.CONFIRM_NEW
-          true
-        },
-        onCancel = { pinStage = PinSetupStage.NONE },
-      )
-    }
-    PinSetupStage.CONFIRM_NEW -> {
-      PinLockScreen(
-        title = "PINを再入力して確認",
-        subtitle = "もう一度同じ4桁を入力してください",
-        onPinEntered = { confirmed ->
-          val matched = confirmed == pendingNewPin
-          if (matched) {
-            onSetPin(confirmed)
-            pendingNewPin = ""
-            pinStage = PinSetupStage.NONE
-            onShowMessage("PINロックを有効にしました")
-          }
-          matched
-        },
-        onCancel = {
-          pendingNewPin = ""
-          pinStage = PinSetupStage.NONE
-        },
-      )
-    }
+  if (pinStage != PinSetupStage.NONE) {
+    PinSetupDialog(
+      stage = pinStage,
+      pendingNewPin = pendingNewPin,
+      onStageChange = { pinStage = it },
+      onPendingPinChange = { pendingNewPin = it },
+      onReset = {
+        pendingNewPin = ""
+        pinStage = PinSetupStage.NONE
+      },
+      onVerifyPin = onVerifyPin,
+      onSetPin = onSetPin,
+      onClearPin = onClearPin,
+      onShowMessage = onShowMessage,
+    )
   }
 
   if (passphrasePurpose != PassphrasePurpose.NONE) {
@@ -1046,6 +1014,76 @@ fun MoreScreen(
         ) { Text("キャンセル") }
       },
     )
+  }
+}
+
+@Composable
+private fun PinSetupDialog(
+  stage: PinSetupStage,
+  pendingNewPin: String,
+  onStageChange: (PinSetupStage) -> Unit,
+  onPendingPinChange: (String) -> Unit,
+  onReset: () -> Unit,
+  onVerifyPin: (String) -> Boolean,
+  onSetPin: (String) -> Unit,
+  onClearPin: () -> Unit,
+  onShowMessage: (String) -> Unit,
+) {
+  Dialog(
+    onDismissRequest = onReset,
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = false,
+      securePolicy = SecureFlagPolicy.SecureOn,
+    ),
+  ) {
+    when (stage) {
+      PinSetupStage.NONE -> Unit
+      PinSetupStage.VERIFY_FOR_REMOVE -> {
+        PinLockScreen(
+          title = "現在のPINを入力",
+          subtitle = "PINロックを解除するために現在の4桁を入力してください",
+          onPinEntered = { candidate ->
+            val ok = onVerifyPin(candidate)
+            if (ok) {
+              onClearPin()
+              onReset()
+              onShowMessage("PINロックをオフにしました")
+            }
+            ok
+          },
+          onCancel = onReset,
+        )
+      }
+      PinSetupStage.ENTER_NEW -> {
+        PinLockScreen(
+          title = "新しいPINを設定",
+          subtitle = "4桁の数字を入力してください",
+          onPinEntered = { entered ->
+            onPendingPinChange(entered)
+            onStageChange(PinSetupStage.CONFIRM_NEW)
+            true
+          },
+          onCancel = onReset,
+        )
+      }
+      PinSetupStage.CONFIRM_NEW -> {
+        PinLockScreen(
+          title = "PINを再入力して確認",
+          subtitle = "もう一度同じ4桁を入力してください",
+          onPinEntered = { confirmed ->
+            val matched = confirmed == pendingNewPin
+            if (matched) {
+              onSetPin(confirmed)
+              onReset()
+              onShowMessage("PINロックを有効にしました")
+            }
+            matched
+          },
+          onCancel = onReset,
+        )
+      }
+    }
   }
 }
 

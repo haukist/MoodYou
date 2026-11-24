@@ -1,7 +1,7 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
-import android.content.Intent
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -31,11 +31,9 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import io.github.haukist.moodyou.MoodYouApplication
-import io.github.haukist.moodyou.MainActivity
 import io.github.haukist.moodyou.data.local.DefaultSeedData
-import io.github.haukist.moodyou.data.preferences.WeekStartDay
 import io.github.haukist.moodyou.domain.GoalCalculator
-import io.github.haukist.moodyou.reminder.NotificationHelper
+import io.github.haukist.moodyou.domain.GoalProgress
 import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
 import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import kotlinx.coroutines.flow.first
@@ -47,15 +45,31 @@ class GoalsWidget : GlanceAppWidget() {
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val app = context.applicationContext as MoodYouApplication
+    val initialPrefs = app.preferencesRepository.getCurrent()
+    val initialStatuses = if (initialPrefs.isPinLockEnabled) null else loadGoalStatuses(app)
+
+    provideContent {
+      WidgetPinGate(
+        context = context,
+        app = app,
+        title = "目標・習慣",
+        initialLocked = initialPrefs.isPinLockEnabled,
+        initialData = initialStatuses,
+        loadData = { loadGoalStatuses(app) },
+      ) { statuses ->
+        GoalsWidgetContent(context = context, statuses = statuses)
+      }
+    }
+  }
+
+  private suspend fun loadGoalStatuses(app: MoodYouApplication): List<GoalProgress> {
     DefaultSeedData.ensureSeeded(app.database)
-    val prefs = app.preferencesRepository.getCurrent()
-    val startOfWeek = prefs.startOfWeek
+    val startOfWeek = app.preferencesRepository.getCurrent().startOfWeek
     val activitiesById = app.repository.observeAllActivities().first().associateBy { it.id }
     val goals = app.repository.observeActiveGoals().first()
     val entries = app.repository.observeAllEntries().first()
     val today = LocalDate.now()
-
-    val statuses = goals.take(3).map { goal ->
+    return goals.take(3).map { goal ->
       GoalCalculator.calculateProgress(
         goal = goal,
         activity = activitiesById[goal.activityId],
@@ -64,108 +78,108 @@ class GoalsWidget : GlanceAppWidget() {
         startOfWeek = startOfWeek,
       )
     }
+  }
+}
 
-    val openGoalsIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-      putExtra(NotificationHelper.EXTRA_TARGET_ROUTE, "GOALS")
-    }
-
-    provideContent {
-      GlanceTheme(
-        colors = ColorProviders(
-          light = MoodYouLightColorScheme,
-          dark = MoodYouDarkColorScheme,
-        ),
+@Composable
+private fun GoalsWidgetContent(
+  context: Context,
+  statuses: List<GoalProgress>,
+) {
+  val openGoalsIntent = mainActivityIntent(context, targetRoute = "GOALS")
+  GlanceTheme(
+    colors = ColorProviders(
+      light = MoodYouLightColorScheme,
+      dark = MoodYouDarkColorScheme,
+    ),
+  ) {
+    Column(
+      modifier = GlanceModifier
+        .fillMaxSize()
+        .background(GlanceTheme.colors.surface)
+        .cornerRadius(24.dp)
+        .clickable(actionStartActivity(openGoalsIntent))
+        .padding(12.dp),
+    ) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
+        Text(
+          text = "目標・習慣",
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurface,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          modifier = GlanceModifier.defaultWeight(),
+        )
+        val metCount = statuses.count { it.isCurrentPeriodMet }
+        if (statuses.isNotEmpty()) {
+          Text(
+            text = "達成 $metCount/${statuses.size}",
+            style = TextStyle(
+              color = GlanceTheme.colors.primary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+            ),
+          )
+        }
+      }
+      Spacer(GlanceModifier.height(6.dp))
+      if (statuses.isEmpty()) {
         Column(
-          modifier = GlanceModifier
-            .fillMaxSize()
-            .background(GlanceTheme.colors.surface)
-            .cornerRadius(24.dp)
-            .clickable(actionStartActivity(openGoalsIntent))
-            .padding(12.dp),
+          modifier = GlanceModifier.fillMaxSize(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+          Text(
+            text = "アプリから目標を追加しましょう",
+            style = TextStyle(
+              color = GlanceTheme.colors.onSurfaceVariant,
+              fontSize = 11.sp,
+            ),
+          )
+        }
+      } else {
+        for (st in statuses) {
           Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier
+              .fillMaxWidth()
+              .background(GlanceTheme.colors.surfaceVariant)
+              .cornerRadius(12.dp)
+              .clickable(
+                actionRunCallback<CompleteGoalActionCallback>(
+                  actionParametersOf(PARAM_GOAL_ACTIVITY_ID to st.goal.activityId)
+                )
+              )
+              .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              text = "目標・習慣",
+              text = st.goal.title,
               style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
               ),
+              maxLines = 1,
               modifier = GlanceModifier.defaultWeight(),
             )
-            val metCount = statuses.count { it.isCurrentPeriodMet }
-            if (statuses.isNotEmpty()) {
-              Text(
-                text = "達成 $metCount/${statuses.size}",
-                style = TextStyle(
-                  color = GlanceTheme.colors.primary,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                ),
-              )
-            }
+            Text(
+              text = if (st.isCurrentPeriodMet) {
+                "✓ ${st.currentPeriodCount}/${st.goal.targetCount}"
+              } else {
+                "${st.currentPeriodCount}/${st.goal.targetCount} 達成"
+              },
+              style = TextStyle(
+                color = GlanceTheme.colors.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+              ),
+            )
           }
-          Spacer(GlanceModifier.height(6.dp))
-          if (statuses.isEmpty()) {
-            Column(
-              modifier = GlanceModifier.fillMaxSize(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-              Text(
-                text = "アプリから目標を追加しましょう",
-                style = TextStyle(
-                  color = GlanceTheme.colors.onSurfaceVariant,
-                  fontSize = 11.sp,
-                ),
-              )
-            }
-          } else {
-            for (st in statuses) {
-              Row(
-                modifier = GlanceModifier
-                  .fillMaxWidth()
-                  .background(GlanceTheme.colors.surfaceVariant)
-                  .cornerRadius(12.dp)
-                  .clickable(
-                    actionRunCallback<CompleteGoalActionCallback>(
-                      actionParametersOf(PARAM_GOAL_ACTIVITY_ID to st.goal.activityId)
-                    )
-                  )
-                  .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = st.goal.title,
-                  style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                  ),
-                  maxLines = 1,
-                  modifier = GlanceModifier.defaultWeight(),
-                )
-                Text(
-                  text = if (st.isCurrentPeriodMet) {
-                    "✓ ${st.currentPeriodCount}/${st.goal.targetCount}"
-                  } else {
-                    "${st.currentPeriodCount}/${st.goal.targetCount} 達成"
-                  },
-                  style = TextStyle(
-                    color = GlanceTheme.colors.primary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                  ),
-                )
-              }
-              Spacer(GlanceModifier.height(4.dp))
-            }
-          }
+          Spacer(GlanceModifier.height(4.dp))
         }
       }
     }
@@ -179,6 +193,7 @@ class CompleteGoalActionCallback : ActionCallback {
     parameters: ActionParameters,
   ) {
     val activityId = parameters[PARAM_GOAL_ACTIVITY_ID] ?: return
+    if (handleLockedWidgetAction(context, glanceId, GoalsWidget())) return
     val app = context.applicationContext as MoodYouApplication
     DefaultSeedData.ensureSeeded(app.database)
     val moods = app.repository.observeActiveMoods().first()

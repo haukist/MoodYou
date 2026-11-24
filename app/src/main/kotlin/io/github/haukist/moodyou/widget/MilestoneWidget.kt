@@ -1,7 +1,7 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
-import android.content.Intent
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -25,96 +25,118 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import io.github.haukist.moodyou.MoodYouApplication
-import io.github.haukist.moodyou.MainActivity
 import io.github.haukist.moodyou.domain.MilestoneCalculator
-import io.github.haukist.moodyou.reminder.NotificationHelper
+import io.github.haukist.moodyou.domain.MilestoneStatus
 import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
 import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private data class MilestoneWidgetData(
+  val nearest: MilestoneStatus?,
+)
+
 class MilestoneWidget : GlanceAppWidget() {
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val app = context.applicationContext as MoodYouApplication
-    val today = LocalDate.now()
-    val milestones = app.repository.getAllMilestones()
-    val nearest = MilestoneCalculator.evaluateAll(milestones, today).firstOrNull()
-
-    val intent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-      putExtra(NotificationHelper.EXTRA_TARGET_ROUTE, "MILESTONES")
-    }
-    val dateFmt = DateTimeFormatter.ofPattern("M月d日(E)", Locale.JAPAN)
+    val initialPrefs = app.preferencesRepository.getCurrent()
+    val initialData = if (initialPrefs.isPinLockEnabled) null else loadNearestMilestone(app)
 
     provideContent {
-      GlanceTheme(
-        colors = ColorProviders(
-          light = MoodYouLightColorScheme,
-          dark = MoodYouDarkColorScheme,
+      WidgetPinGate(
+        context = context,
+        app = app,
+        title = "大切な日",
+        initialLocked = initialPrefs.isPinLockEnabled,
+        initialData = initialData,
+        loadData = { loadNearestMilestone(app) },
+      ) { data ->
+        MilestoneWidgetContent(context = context, nearest = data.nearest)
+      }
+    }
+  }
+
+  private suspend fun loadNearestMilestone(app: MoodYouApplication): MilestoneWidgetData {
+    val milestones = app.repository.getAllMilestones()
+    return MilestoneWidgetData(
+      nearest = MilestoneCalculator.evaluateAll(milestones, LocalDate.now()).firstOrNull(),
+    )
+  }
+}
+
+@Composable
+private fun MilestoneWidgetContent(
+  context: Context,
+  nearest: MilestoneStatus?,
+) {
+  val intent = mainActivityIntent(context, targetRoute = "MILESTONES")
+  val dateFmt = DateTimeFormatter.ofPattern("M月d日(E)", Locale.JAPAN)
+  GlanceTheme(
+    colors = ColorProviders(
+      light = MoodYouLightColorScheme,
+      dark = MoodYouDarkColorScheme,
+    ),
+  ) {
+    Column(
+      modifier = GlanceModifier
+        .fillMaxSize()
+        .background(GlanceTheme.colors.surface)
+        .cornerRadius(24.dp)
+        .clickable(actionStartActivity(intent))
+        .padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "大切な日",
+        style = TextStyle(
+          color = GlanceTheme.colors.onSurfaceVariant,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Medium,
         ),
-      ) {
-        Column(
-          modifier = GlanceModifier
-            .fillMaxSize()
-            .background(GlanceTheme.colors.surface)
-            .cornerRadius(24.dp)
-            .clickable(actionStartActivity(intent))
-            .padding(14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "大切な日",
-            style = TextStyle(
-              color = GlanceTheme.colors.onSurfaceVariant,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-            ),
-          )
-          Spacer(GlanceModifier.height(4.dp))
-          if (nearest == null) {
-            Text(
-              text = "イベントを追加",
-              style = TextStyle(
-                color = GlanceTheme.colors.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-              ),
-            )
-          } else {
-            Text(
-              text = nearest.milestone.title,
-              style = TextStyle(
-                color = GlanceTheme.colors.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-              ),
-              maxLines = 1,
-            )
-            Spacer(GlanceModifier.height(4.dp))
-            val countdown = when {
-              nearest.isToday -> "今日！"
-              nearest.daysUntil > 0 -> "あと ${nearest.daysUntil}日"
-              else -> "${-nearest.daysUntil}日経過"
-            }
-            Text(
-              text = countdown,
-              style = TextStyle(
-                color = GlanceTheme.colors.primary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-              ),
-            )
-            Text(
-              text = nearest.nextOccurrence.format(dateFmt),
-              style = TextStyle(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = 11.sp,
-              ),
-            )
-          }
+      )
+      Spacer(GlanceModifier.height(4.dp))
+      if (nearest == null) {
+        Text(
+          text = "イベントを追加",
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurface,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
+      } else {
+        Text(
+          text = nearest.milestone.title,
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurface,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+        )
+        Spacer(GlanceModifier.height(4.dp))
+        val countdown = when {
+          nearest.isToday -> "今日！"
+          nearest.daysUntil > 0 -> "あと ${nearest.daysUntil}日"
+          else -> "${-nearest.daysUntil}日経過"
         }
+        Text(
+          text = countdown,
+          style = TextStyle(
+            color = GlanceTheme.colors.primary,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
+        Text(
+          text = nearest.nextOccurrence.format(dateFmt),
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurfaceVariant,
+            fontSize = 11.sp,
+          ),
+        )
       }
     }
   }

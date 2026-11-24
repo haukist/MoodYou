@@ -8,8 +8,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Add
@@ -21,6 +26,7 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +40,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
@@ -45,12 +52,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.ui.MoodYouViewModel
 import io.github.haukist.moodyou.ui.components.PinLockScreen
@@ -136,7 +147,7 @@ fun MoodYouApp(
   val snackbarHostState = remember { SnackbarHostState() }
 
   val isReady by viewModel.isReady.collectAsStateWithLifecycle()
-  val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
+  val lockState by viewModel.lockState.collectAsStateWithLifecycle()
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
   val monthEntries by viewModel.entriesForSelectedMonth.collectAsStateWithLifecycle()
@@ -164,8 +175,8 @@ fun MoodYouApp(
   var fabExpanded by rememberSaveable { mutableStateOf(false) }
   var showOtherDayPicker by remember { mutableStateOf(false) }
 
-  LaunchedEffect(openQuickEntryTrigger, quickEntryRequestNonce, isReady, isLocked) {
-    if (openQuickEntryTrigger && isReady && !isLocked) {
+  LaunchedEffect(openQuickEntryTrigger, quickEntryRequestNonce, isReady, lockState) {
+    if (openQuickEntryTrigger && isReady && lockState == AppLockState.UNLOCKED) {
       currentRoute = MoodYouRoute.Editor(
         entryId = null,
         initialDate = LocalDate.now(),
@@ -176,9 +187,9 @@ fun MoodYouApp(
     }
   }
 
-  LaunchedEffect(targetRouteTrigger, isReady, isLocked) {
+  LaunchedEffect(targetRouteTrigger, isReady, lockState) {
     val target = targetRouteTrigger
-    if (!target.isNullOrBlank() && isReady && !isLocked) {
+    if (!target.isNullOrBlank() && isReady && lockState == AppLockState.UNLOCKED) {
       when (target) {
         "STATS" -> {
           currentTab = MainTab.STATS
@@ -195,22 +206,29 @@ fun MoodYouApp(
     }
   }
 
-  LaunchedEffect(isLocked, preferences.biometricEnabled) {
-    if (isLocked && preferences.biometricEnabled) {
+  LaunchedEffect(lockState, preferences.biometricEnabled) {
+    if (lockState == AppLockState.LOCKED && preferences.biometricEnabled) {
       onRequestBiometricPrompt()
     }
-  }
-
-  if (currentRoute !is MoodYouRoute.MainTabs) {
-    BackHandler { currentRoute = MoodYouRoute.MainTabs }
-  } else if (fabExpanded) {
-    BackHandler { fabExpanded = false }
   }
 
   val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
   val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
-  Box(modifier = Modifier.fillMaxSize()) {
+  AppLockGate(
+    lockState = lockState,
+    biometricEnabled = preferences.biometricEnabled,
+    onBiometricClick = onRequestBiometricPrompt,
+    onPinEntered = viewModel::verifyAndUnlockPin,
+    onRetryInit = viewModel::retryInitialization,
+  ) {
+    if (currentRoute !is MoodYouRoute.MainTabs) {
+      BackHandler { currentRoute = MoodYouRoute.MainTabs }
+    } else if (fabExpanded) {
+      BackHandler { fabExpanded = false }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     AnimatedContent(
       targetState = currentRoute,
       transitionSpec = {
@@ -655,13 +673,61 @@ fun MoodYouApp(
         DatePicker(state = pickerState)
       }
     }
+    }
+  }
+}
 
-    if (isLocked) {
+@Composable
+private fun AppLockGate(
+  lockState: AppLockState,
+  biometricEnabled: Boolean,
+  onBiometricClick: () -> Unit,
+  onPinEntered: (String) -> Boolean,
+  onRetryInit: () -> Unit,
+  content: @Composable () -> Unit,
+) {
+  val saveableStateHolder = rememberSaveableStateHolder()
+  when (lockState) {
+    AppLockState.LOADING -> {
+      Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+      ) {}
+    }
+    AppLockState.LOCKED -> {
       PinLockScreen(
-        showBiometricButton = preferences.biometricEnabled,
-        onBiometricClick = onRequestBiometricPrompt,
-        onPinEntered = viewModel::verifyAndUnlockPin,
+        showBiometricButton = biometricEnabled,
+        onBiometricClick = onBiometricClick,
+        onPinEntered = onPinEntered,
       )
+    }
+    AppLockState.ERROR -> {
+      Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = "データの読み込みに失敗しました",
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Spacer(Modifier.height(12.dp))
+          Button(onClick = onRetryInit) {
+            Text("再試行")
+          }
+        }
+      }
+    }
+    AppLockState.UNLOCKED -> {
+      saveableStateHolder.SaveableStateProvider("main") {
+        content()
+      }
     }
   }
 }
