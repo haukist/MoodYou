@@ -1,7 +1,5 @@
 package io.github.haukist.moodyou.ui.screens.export
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +52,10 @@ import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.export.PdfExportOptions
 import io.github.haukist.moodyou.data.export.PdfExporter
 import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
+import io.github.haukist.moodyou.ui.components.buildShareChooserIntent
+import io.github.haukist.moodyou.ui.components.rememberExternalActivityStarter
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.OutputStream
 import java.time.Instant
@@ -85,6 +87,10 @@ fun PdfExportScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val today = remember { LocalDate.now() }
+  val startExternalActivity = rememberExternalActivityStarter(
+    actionLabel = "共有アプリ",
+    onLaunchError = onShowMessage,
+  )
 
   var startDate by remember(initialStartDate) { mutableStateOf(initialStartDate) }
   var endDate by remember(initialEndDate) { mutableStateOf(initialEndDate) }
@@ -115,8 +121,10 @@ fun PdfExportScreen(
     PdfExporter.filterEntriesForOptions(allEntries, currentOptions)
   }
 
-  val createPdfLauncher = rememberLauncherForActivityResult(
+  val launchCreatePdf = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    actionLabel = "保存画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       isBusy = true
@@ -284,7 +292,9 @@ fun PdfExportScreen(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           val fileStamp = today.format(DateTimeFormatter.BASIC_ISO_DATE)
           Button(
-            onClick = { createPdfLauncher.launch("moodyou_report_$fileStamp.pdf") },
+            onClick = {
+              launchCreatePdf("moodyou_report_$fileStamp.pdf")
+            },
             enabled = !isBusy,
             modifier = Modifier
               .fillMaxWidth()
@@ -298,19 +308,18 @@ fun PdfExportScreen(
             onClick = {
               isBusy = true
               scope.launch {
-                runCatching { onPreparePdfShare(currentOptions) }
-                  .onSuccess { (uri, _) ->
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                      type = "application/pdf"
-                      putExtra(Intent.EXTRA_STREAM, uri)
-                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "PDFレポートを共有・印刷"))
-                  }
-                  .onFailure { err ->
-                    onShowMessage("共有準備に失敗しました: ${err.message}")
-                  }
-                isBusy = false
+                try {
+                  val (uri, _) = onPreparePdfShare(currentOptions)
+                  startExternalActivity(
+                    buildShareChooserIntent(uri, "application/pdf", "PDFレポートを共有・印刷"),
+                  )
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (e: Exception) {
+                  onShowMessage("共有準備に失敗しました: ${e.message}")
+                } finally {
+                  isBusy = false
+                }
               }
             },
             enabled = !isBusy,

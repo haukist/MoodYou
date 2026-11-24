@@ -1,6 +1,5 @@
 package io.github.haukist.moodyou.ui.screens.milestones
 
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -80,6 +79,7 @@ import io.github.haukist.moodyou.domain.MilestoneCalculator
 import io.github.haukist.moodyou.domain.MilestoneStatus
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.LocalPhotoImage
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
 import kotlinx.coroutines.launch
@@ -95,6 +95,7 @@ fun MilestonesScreen(
   milestones: List<MilestoneEntity>,
   onSaveMilestone: (MilestoneEntity) -> Unit,
   onDeleteMilestone: (Long) -> Unit,
+  onShowMessage: (String) -> Unit = {},
   onBack: () -> Unit,
 ) {
   val today = remember { LocalDate.now() }
@@ -263,6 +264,7 @@ fun MilestonesScreen(
   editingDraft?.let { initialDraft ->
     MilestoneEditorDialog(
       initialDraft = initialDraft,
+      onShowMessage = onShowMessage,
       onDismiss = { editingDraft = null },
       onConfirm = { entity ->
         onSaveMilestone(entity)
@@ -455,6 +457,7 @@ private data class MilestoneDraft(
 @Composable
 private fun MilestoneEditorDialog(
   initialDraft: MilestoneDraft,
+  onShowMessage: (String) -> Unit,
   onDismiss: () -> Unit,
   onConfirm: (MilestoneEntity) -> Unit,
 ) {
@@ -471,8 +474,10 @@ private fun MilestoneEditorDialog(
   var notifyOneMonthBefore by remember { mutableStateOf(initialDraft.notifyOneMonthBefore) }
   var showDatePicker by remember { mutableStateOf(false) }
 
-  val photoLauncher = rememberLauncherForActivityResult(
+  val launchPhotoPicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.PickVisualMedia(),
+    actionLabel = "写真ピッカー",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       scope.launch {
@@ -531,7 +536,7 @@ private fun MilestoneEditorDialog(
 
         OutlinedButton(
           onClick = {
-            photoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            launchPhotoPicker(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
           },
           modifier = Modifier.fillMaxWidth(),
         ) {

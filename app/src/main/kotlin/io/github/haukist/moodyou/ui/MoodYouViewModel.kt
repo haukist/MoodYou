@@ -3,6 +3,7 @@ package io.github.haukist.moodyou.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
@@ -42,6 +43,8 @@ import io.github.haukist.moodyou.domain.AchievementsCalculator
 import io.github.haukist.moodyou.domain.AchievementsSummary
 import io.github.haukist.moodyou.domain.AppLockPolicy
 import io.github.haukist.moodyou.domain.AppLockState
+import io.github.haukist.moodyou.domain.AppLockLifecycleController
+import io.github.haukist.moodyou.domain.AutoLockSuppressor
 import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MemoriesSnapshot
 import io.github.haukist.moodyou.domain.PinCredentialStatus
@@ -103,6 +106,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   @Volatile private var lastKnownPinEnabled: Boolean? = null
   private val lockEpoch = AtomicLong(0L)
+  private val appLockLifecycle = AppLockLifecycleController(
+    suppressor = AutoLockSuppressor(SystemClock::elapsedRealtime),
+    onLockRequired = ::lockIfPinEnabled,
+  )
 
   private val _lockStatusError = MutableStateFlow<String?>(null)
   val lockStatusError: StateFlow<String?> = _lockStatusError.asStateFlow()
@@ -710,6 +717,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   private fun onCredentialsConfirmedDisabled() {
     lastKnownPinEnabled = false
+    appLockLifecycle.reset()
     _lockState.update { state ->
       if (state == AppLockState.CREDENTIALS_CORRUPTED) {
         AppLockState.UNLOCKED
@@ -763,6 +771,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     when (result) {
       PinVerificationResult.Success -> {
         if (startEpoch == lockEpoch.get()) {
+          appLockLifecycle.reset()
           _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
           PinVerificationResult.Success
         } else {
@@ -807,11 +816,45 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
       }
       return
     }
+    appLockLifecycle.reset()
     viewModelScope.launch { pinAuthenticator.onExternalAuthSuccess() }
     _lockState.update { AppLockPolicy.nextStateOnUnlockSuccess(it) }
   }
 
-  fun lockIfPinEnabled() {
+  /** Arms a short-lived single-use auto-lock bypass for an outgoing system picker or share flow. */
+  fun suppressNextAutoLock() {
+    appLockLifecycle.armForExternalFlow()
+  }
+
+  /** Cancels any pending auto-lock suppression when the external launch failed or returned inline. */
+  fun disarmAutoLockSuppression() {
+    appLockLifecycle.disarmExternalFlow()
+  }
+
+  /** Promotes an active suppression arm into a pending pause timestamp from `Activity.onPause()`. */
+  fun onAppPaused() {
+    appLockLifecycle.onAppPaused()
+  }
+
+  /** Clears un-stopped suppression state from `Activity.onResume()` (e.g. translucent dialogs). */
+  fun onAppResumed() {
+    appLockLifecycle.onAppResumed()
+  }
+
+  /** Locks when backgrounded unless a fresh pause from an approved external flow is active. */
+  fun onAppBackgrounded(isChangingConfigurations: Boolean = false) {
+    appLockLifecycle.onAppBackgrounded(isChangingConfigurations)
+  }
+
+  /**
+   * Re-locks fail-closed if returning in `Activity.onStart()` after exceeding the external grace
+   * window. Safe to call on cold start and configuration changes (returns NO_LOCK when inactive).
+   */
+  fun onAppForegrounded() {
+    appLockLifecycle.onAppForegrounded()
+  }
+
+  private fun lockIfPinEnabled() {
     val resolvedStatus = when (val status = pinStatusUpdates.value) {
       null -> when (lastKnownPinEnabled) {
         true -> PinCredentialStatus.ENABLED

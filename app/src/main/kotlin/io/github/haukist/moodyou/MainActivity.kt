@@ -2,11 +2,13 @@ package io.github.haukist.moodyou
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,19 +17,30 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.MoodYouViewModel
+import io.github.haukist.moodyou.ui.components.AutoLockGuard
+import io.github.haukist.moodyou.ui.components.LocalAutoLockGuard
 import io.github.haukist.moodyou.ui.navigation.MoodYouApp
 import io.github.haukist.moodyou.ui.theme.MoodYouTheme
 
 class MainActivity : FragmentActivity() {
   private val viewModel: MoodYouViewModel by viewModels()
+  private val autoLockGuard by lazy {
+    object : AutoLockGuard {
+      override fun arm() = viewModel.suppressNextAutoLock()
+      override fun disarm() = viewModel.disarmAutoLockSuppression()
+      override fun isLocked(): Boolean = viewModel.lockState.value != AppLockState.UNLOCKED
+    }
+  }
   private var openQuickEntryTrigger by mutableStateOf(false)
   private var preselectedMoodIdTrigger by mutableStateOf<Long?>(null)
   private var quickEntryRequestNonce by mutableLongStateOf(0L)
   private var targetRouteTrigger by mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     if (savedInstanceState == null &&
@@ -38,26 +51,28 @@ class MainActivity : FragmentActivity() {
 
     setContent {
       val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-      MoodYouTheme(
-        themeMode = prefs.themeMode,
-        paletteId = prefs.paletteId,
-        useDynamicColor = prefs.useDynamicColor,
-        amoledDark = prefs.amoledDark,
-        customPaletteHexes = prefs.customPaletteHexes,
-      ) {
-        MoodYouApp(
-          viewModel = viewModel,
-          openQuickEntryTrigger = openQuickEntryTrigger,
-          preselectedMoodIdTrigger = preselectedMoodIdTrigger,
-          quickEntryRequestNonce = quickEntryRequestNonce,
-          targetRouteTrigger = targetRouteTrigger,
-          onConsumeQuickEntryTrigger = {
-            openQuickEntryTrigger = false
-            preselectedMoodIdTrigger = null
-          },
-          onConsumeTargetRouteTrigger = { targetRouteTrigger = null },
-          onRequestBiometricPrompt = ::showBiometricPrompt,
-        )
+      CompositionLocalProvider(LocalAutoLockGuard provides autoLockGuard) {
+        MoodYouTheme(
+          themeMode = prefs.themeMode,
+          paletteId = prefs.paletteId,
+          useDynamicColor = prefs.useDynamicColor,
+          amoledDark = prefs.amoledDark,
+          customPaletteHexes = prefs.customPaletteHexes,
+        ) {
+          MoodYouApp(
+            viewModel = viewModel,
+            openQuickEntryTrigger = openQuickEntryTrigger,
+            preselectedMoodIdTrigger = preselectedMoodIdTrigger,
+            quickEntryRequestNonce = quickEntryRequestNonce,
+            targetRouteTrigger = targetRouteTrigger,
+            onConsumeQuickEntryTrigger = {
+              openQuickEntryTrigger = false
+              preselectedMoodIdTrigger = null
+            },
+            onConsumeTargetRouteTrigger = { targetRouteTrigger = null },
+            onRequestBiometricPrompt = ::showBiometricPrompt,
+          )
+        }
       }
     }
   }
@@ -93,11 +108,25 @@ class MainActivity : FragmentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    viewModel.onAppForegrounded()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    viewModel.onAppResumed()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    viewModel.onAppPaused()
+  }
+
   override fun onStop() {
     super.onStop()
-    if (!isChangingConfigurations) {
-      viewModel.lockIfPinEnabled()
-    }
+    // Config changes while paused intentionally clear pending arm via onResume (fail-closed).
+    viewModel.onAppBackgrounded(isChangingConfigurations)
   }
 
   private fun showBiometricPrompt() {

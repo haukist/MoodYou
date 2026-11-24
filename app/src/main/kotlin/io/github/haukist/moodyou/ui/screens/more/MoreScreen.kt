@@ -1,7 +1,6 @@
 package io.github.haukist.moodyou.ui.screens.more
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.compose.foundation.background
@@ -106,9 +105,13 @@ import io.github.haukist.moodyou.ui.components.PinEntryOutcome
 import io.github.haukist.moodyou.ui.components.PinLockActions
 import io.github.haukist.moodyou.ui.components.PinLockScreen
 import io.github.haukist.moodyou.ui.components.toPinEntryOutcome
+import io.github.haukist.moodyou.ui.components.buildShareChooserIntent
+import io.github.haukist.moodyou.ui.components.rememberExternalActivityStarter
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
 import io.github.haukist.moodyou.ui.theme.springPressScale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.InputStream
@@ -186,6 +189,10 @@ fun MoreScreen(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val startExternalActivity = rememberExternalActivityStarter(
+    actionLabel = "共有アプリ",
+    onLaunchError = onShowMessage,
+  )
 
   var showPaletteDialog by remember { mutableStateOf(false) }
   var showCustomPaletteEditor by remember { mutableStateOf(false) }
@@ -202,8 +209,10 @@ fun MoreScreen(
       BiometricManager.BIOMETRIC_SUCCESS
   }
 
-  val exportBackupLauncher = rememberLauncherForActivityResult(
+  val launchExportBackup = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
+    actionLabel = "保存画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       scope.launch {
@@ -220,8 +229,13 @@ fun MoreScreen(
     }
   }
 
-  val exportEncryptedLauncher = rememberLauncherForActivityResult(
+  val launchExportEncrypted = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+    actionLabel = "保存画面",
+    onLaunchError = { message ->
+      pendingExportPassphrase = null
+      onShowMessage(message)
+    },
   ) { uri ->
     val secret = pendingExportPassphrase
     pendingExportPassphrase = null
@@ -240,8 +254,10 @@ fun MoreScreen(
     }
   }
 
-  val importBackupLauncher = rememberLauncherForActivityResult(
+  val launchImportBackup = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.OpenDocument(),
+    actionLabel = "ファイル選択画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       scope.launch {
@@ -266,8 +282,10 @@ fun MoreScreen(
     }
   }
 
-  val safFolderPicker = rememberLauncherForActivityResult(
+  val launchSafFolderPicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.OpenDocumentTree(),
+    actionLabel = "フォルダ選択画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       runCatching {
@@ -281,8 +299,10 @@ fun MoreScreen(
     }
   }
 
-  val exportCsvLauncher = rememberLauncherForActivityResult(
+  val launchExportCsv = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.CreateDocument("text/csv"),
+    actionLabel = "保存画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       scope.launch {
@@ -603,7 +623,9 @@ fun MoreScreen(
             icon = Icons.Rounded.Backup,
             title = "バックアップを作成 (ZIP)",
             subtitle = "全記録・気分・アクティビティ・設定を安全に保存",
-            onClick = { exportBackupLauncher.launch("moodyou_backup_$dateTag.zip") },
+            onClick = {
+              launchExportBackup("moodyou_backup_$dateTag.zip")
+            },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
           SettingsLinkRow(
@@ -618,7 +640,7 @@ fun MoreScreen(
             title = "バックアップから復元",
             subtitle = "ZIP / JSON / .moodyou.enc バックアップファイルを読み込み",
             onClick = {
-              importBackupLauncher.launch(arrayOf("*/*"))
+              launchImportBackup(arrayOf("*/*"))
             },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -640,7 +662,9 @@ fun MoreScreen(
             icon = Icons.Rounded.Download,
             title = "CSV ファイルを保存",
             subtitle = "表計算ソフトで開ける UTF-8 CSV 形式で保存",
-            onClick = { exportCsvLauncher.launch("moodyou_entries_$dateTag.csv") },
+            onClick = {
+              launchExportCsv("moodyou_entries_$dateTag.csv")
+            },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
           SettingsLinkRow(
@@ -649,18 +673,16 @@ fun MoreScreen(
             subtitle = "システム共有シートでエクスポート",
             onClick = {
               scope.launch {
-                runCatching { onShareCsv() }
-                  .onSuccess { (uri, _) ->
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                      type = "text/csv"
-                      putExtra(Intent.EXTRA_STREAM, uri)
-                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "CSVを共有"))
-                  }
-                  .onFailure { err ->
-                    onShowMessage("共有準備に失敗しました: ${err.message}")
-                  }
+                try {
+                  val (uri, _) = onShareCsv()
+                  startExternalActivity(
+                    buildShareChooserIntent(uri, "text/csv", "CSVを共有"),
+                  )
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (e: Exception) {
+                  onShowMessage("共有準備に失敗しました: ${e.message}")
+                }
               }
             },
           )
@@ -677,7 +699,9 @@ fun MoreScreen(
             subtitle = preferences.autoBackupFolderUri?.let { uri ->
               "設定済み (${uri.substringAfterLast('/').take(28)}) ・ 最新5世代を保持"
             } ?: "任意のローカル／Syncthing／Nextcloudフォルダを選択",
-            onClick = { safFolderPicker.launch(null) },
+            onClick = {
+              launchSafFolderPicker(null)
+            },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
           Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -983,7 +1007,7 @@ fun MoreScreen(
               PassphrasePurpose.EXPORT_ENCRYPTED -> {
                 val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
                 pendingExportPassphrase = secret
-                exportEncryptedLauncher.launch("moodyou_backup_$dateTag.moodyou.enc")
+                launchExportEncrypted("moodyou_backup_$dateTag.moodyou.enc")
               }
               PassphrasePurpose.AUTO_BACKUP_ENCRYPT -> {
                 onAutoBackupEncryptionChange(true, secret)

@@ -516,6 +516,7 @@ internal fun YearInPixelsRouteHost(
 @Composable
 internal fun RemindersRouteHost(
   viewModel: MoodYouViewModel,
+  onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -526,6 +527,7 @@ internal fun RemindersRouteHost(
     onToggleReminder = { reminder, enabled -> viewModel.toggleReminder(context, reminder, enabled) },
     onDeleteReminder = { id -> viewModel.deleteReminder(context, id) },
     onSendTestNotification = { message -> viewModel.sendTestReminderNotification(context, message) },
+    onShowMessage = onShowMessage,
     onBack = onBack,
   )
 }
@@ -533,6 +535,7 @@ internal fun RemindersRouteHost(
 @Composable
 internal fun MilestonesRouteHost(
   viewModel: MoodYouViewModel,
+  onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
   val milestones by viewModel.milestones.collectAsStateWithLifecycle()
@@ -540,6 +543,7 @@ internal fun MilestonesRouteHost(
     milestones = milestones,
     onSaveMilestone = viewModel::saveMilestone,
     onDeleteMilestone = viewModel::deleteMilestone,
+    onShowMessage = onShowMessage,
     onBack = onBack,
   )
 }

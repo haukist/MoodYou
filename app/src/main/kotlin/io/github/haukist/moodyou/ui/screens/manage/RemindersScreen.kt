@@ -3,7 +3,6 @@ package io.github.haukist.moodyou.ui.screens.manage
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,6 +55,7 @@ import androidx.core.content.ContextCompat
 import io.github.haukist.moodyou.data.local.entity.ReminderEntity
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.reminder.NotificationHelper
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import io.github.haukist.moodyou.ui.theme.springPressScale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,14 +66,21 @@ fun RemindersScreen(
   onToggleReminder: (ReminderEntity, Boolean) -> Unit,
   onDeleteReminder: (Long) -> Unit,
   onSendTestNotification: (String) -> Unit = {},
+  onShowMessage: (String) -> Unit = {},
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
   var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
   var pendingEnableAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+  val launchNotificationPermission = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.RequestPermission(),
+    actionLabel = "通知権限の確認",
+    onLaunchError = { message ->
+      pendingEnableAction = null
+      onShowMessage(message)
+    },
+    suppressAutoLock = false,
   ) { granted ->
     if (granted) {
       pendingEnableAction?.invoke()
@@ -89,7 +96,7 @@ fun RemindersScreen(
       ) == PackageManager.PERMISSION_GRANTED
       if (!granted) {
         pendingEnableAction = action
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        launchNotificationPermission(Manifest.permission.POST_NOTIFICATIONS)
         return
       }
     }

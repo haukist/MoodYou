@@ -1,6 +1,5 @@
 package io.github.haukist.moodyou.ui.screens.more
 
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.importer.DaylioImportPreview
 import io.github.haukist.moodyou.data.importer.DaylioImportResult
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,8 +60,10 @@ fun DaylioImportScreen(
   var result by remember { mutableStateOf<DaylioImportResult?>(null) }
   var isBusy by remember { mutableStateOf(false) }
 
-  val filePicker = rememberLauncherForActivityResult(
+  val launchFilePicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.OpenDocument(),
+    actionLabel = "ファイル選択画面",
+    onLaunchError = onShowMessage,
   ) { uri ->
     if (uri != null) {
       isBusy = true
@@ -123,7 +125,7 @@ fun DaylioImportScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FilledTonalButton(
-              onClick = { filePicker.launch(arrayOf("*/*")) },
+              onClick = { launchFilePicker(arrayOf("*/*")) },
               enabled = !isBusy,
               modifier = Modifier.fillMaxWidth(),
             ) {

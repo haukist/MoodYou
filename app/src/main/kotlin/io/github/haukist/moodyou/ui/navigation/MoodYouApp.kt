@@ -574,11 +574,13 @@ fun MoodYouApp(
 
         MoodYouRoute.Reminders -> RemindersRouteHost(
           viewModel = viewModel,
+          onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )
 
         MoodYouRoute.Milestones -> MilestonesRouteHost(
           viewModel = viewModel,
+          onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )
 

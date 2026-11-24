@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -128,6 +127,7 @@ import io.github.haukist.moodyou.ui.components.FullScreenPhotoDialog
 import io.github.haukist.moodyou.ui.components.LocalPhotoImage
 import io.github.haukist.moodyou.ui.components.MoodBadge
 import io.github.haukist.moodyou.ui.components.VoiceMemoPlayerBar
+import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -351,10 +351,14 @@ fun EntryEditorScreen(
     }
   }
 
-  val photoPickerLauncher = rememberLauncherForActivityResult(
+  val launchPhotoPicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.PickMultipleVisualMedia(5),
+    actionLabel = "写真ピッカー",
+    onLaunchError = { message ->
+      scope.launch { snackbarHostState.showSnackbar(message) }
+    },
   ) { uris ->
-    if (uris.isEmpty() || !canEditContent) return@rememberLauncherForActivityResult
+    if (uris.isEmpty() || !canEditContent) return@rememberExternalFlowLauncher
     isImportingPhotos = true
     val job = scope.launch {
       var failedCount = 0
@@ -414,8 +418,13 @@ fun EntryEditorScreen(
     importJob = job
   }
 
-  val audioPermissionLauncher = rememberLauncherForActivityResult(
+  val launchAudioPermission = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.RequestPermission(),
+    actionLabel = "録音権限の確認",
+    onLaunchError = { message ->
+      scope.launch { snackbarHostState.showSnackbar(message) }
+    },
+    suppressAutoLock = false,
   ) { granted ->
     if (granted && voiceMemoController != null) {
       if (voiceMemoController.startRecording() != null) {
@@ -1174,7 +1183,7 @@ fun EntryEditorScreen(
               FilledTonalButton(
                 enabled = canEditContent,
                 onClick = {
-                  photoPickerLauncher.launch(
+                  launchPhotoPicker(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                   )
                 },
@@ -1203,7 +1212,7 @@ fun EntryEditorScreen(
                         isRecordingAudio = true
                       }
                     } else {
-                      audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                      launchAudioPermission(Manifest.permission.RECORD_AUDIO)
                     }
                   }
                 },
