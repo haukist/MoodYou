@@ -1,5 +1,6 @@
 package io.github.haukist.moodyou.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
 import io.github.haukist.moodyou.data.local.DefaultSeedData
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
@@ -20,12 +21,32 @@ import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.ScalePreset
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
 import io.github.haukist.moodyou.domain.LogicalDateHelper
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
-class MoodYouRepository(private val database: MoodYouDatabase) {
+internal fun interface MediaReferenceLookup {
+  /** Returns the subset of [paths] that are still referenced by any persisted DB row. */
+  suspend fun findStillReferenced(paths: List<String>): Set<String>
+}
+
+class MoodYouRepository internal constructor(
+  private val database: MoodYouDatabase,
+  deleteMediaFile: (String) -> Unit,
+  mediaReferenceLookup: MediaReferenceLookup?,
+) {
+  constructor(
+    database: MoodYouDatabase,
+    deleteMediaFile: (String) -> Unit,
+  ) : this(database, deleteMediaFile, null)
+
   private val moodDao = database.moodDao()
   private val activityDao = database.activityDao()
   private val entryDao = database.entryDao()
@@ -34,6 +55,14 @@ class MoodYouRepository(private val database: MoodYouDatabase) {
   private val templateDao = database.writingTemplateDao()
   private val goalDao = database.goalDao()
   private val milestoneDao = database.milestoneDao()
+  private val mediaMutationLock = Mutex()
+  private val orphanCleaner = OrphanMediaCleaner(
+    findStillReferenced = { paths ->
+      mediaReferenceLookup?.findStillReferenced(paths) ?: findStillReferencedMediaPaths(paths)
+    },
+    deleteFile = deleteMediaFile,
+    onDeleteError = { _, err -> Log.w(TAG, "Failed to delete orphaned media file", err) },
+  )
 
   suspend fun ensureInitialized() {
     DefaultSeedData.ensureSeeded(database)
@@ -87,76 +116,77 @@ class MoodYouRepository(private val database: MoodYouDatabase) {
     scaleValues: Map<Long, Int> = emptyMap(),
     photos: List<EntryPhotoEntity> = emptyList(),
     voiceMemos: List<EntryVoiceMemoEntity> = emptyList(),
-  ): Long {
+  ): Long = mutateWithMediaCleanup {
     val now = System.currentTimeMillis()
     val dateStr = LogicalDateHelper.toDateString(logicalDate)
-    return database.withTransaction {
-      val finalId = if (entryId == null || entryId <= 0L) {
-        entryDao.insertEntry(
-          EntryEntity(
-            moodId = moodId,
-            timestampUtc = timestampUtc,
-            logicalDate = dateStr,
-            noteTitle = noteTitle.trim(),
-            noteText = noteText.trim(),
-            isFavorite = isFavorite,
-            createdAt = now,
-            updatedAt = now,
-          )
-        )
-      } else {
-        val existing = entryDao.getEntryWithDetails(entryId)?.entry
-        entryDao.updateEntry(
-          EntryEntity(
-            id = entryId,
-            moodId = moodId,
-            timestampUtc = timestampUtc,
-            logicalDate = dateStr,
-            noteTitle = noteTitle.trim(),
-            noteText = noteText.trim(),
-            isFavorite = isFavorite,
-            createdAt = existing?.createdAt ?: now,
-            updatedAt = now,
-          )
-        )
-        entryId
-      }
+    val positiveId = entryId?.takeIf { it > 0L }
+    val existingDetails = positiveId?.let { entryDao.getEntryWithDetails(it) }
+    val entity = EntryEntity(
+      id = positiveId ?: 0L,
+      moodId = moodId,
+      timestampUtc = timestampUtc,
+      logicalDate = dateStr,
+      noteTitle = noteTitle.trim(),
+      noteText = noteText.trim(),
+      isFavorite = isFavorite,
+      createdAt = existingDetails?.entry?.createdAt ?: now,
+      updatedAt = now,
+    )
+    val finalId = if (entity.id == 0L) {
+      entryDao.insertEntry(entity)
+    } else {
+      entryDao.updateEntry(entity)
+      entity.id
+    }
 
-      entryDao.deleteCrossRefsForEntry(finalId)
-      if (activityIds.isNotEmpty()) {
-        entryDao.insertCrossRefs(
-          activityIds.map { actId -> EntryActivityCrossRef(entryId = finalId, activityId = actId) }
-        )
-      }
+    // Optimization: retained paths still exist in DB so resolved orphans are identical.
+    val candidateOrphans = collectRemovedMediaPaths(existingDetails, photos, voiceMemos)
+    replaceEntryChildren(finalId, EntryChildren(activityIds, scaleValues, photos, voiceMemos))
+    MediaMutation(finalId, orphanCleaner.resolveOrphanedPaths(candidateOrphans))
+  }
 
-      entryDao.deleteScaleValuesForEntry(finalId)
-      if (scaleValues.isNotEmpty()) {
-        entryDao.insertScaleValues(
-          scaleValues.map { (scaleId, value) ->
-            EntryScaleValueEntity(entryId = finalId, scaleId = scaleId, value = value)
-          }
-        )
-      }
+  private fun collectRemovedMediaPaths(
+    existingDetails: EntryWithDetails?,
+    newPhotos: List<EntryPhotoEntity>,
+    newVoiceMemos: List<EntryVoiceMemoEntity>,
+  ): List<String> {
+    if (existingDetails == null) return emptyList()
+    val retainedPhotos = newPhotos.mapTo(hashSetOf()) { it.relativePath }
+    val retainedMemos = newVoiceMemos.mapTo(hashSetOf()) { it.relativePath }
+    return existingDetails.photos.map { it.relativePath }.filter { it !in retainedPhotos } +
+      existingDetails.voiceMemos.map { it.relativePath }.filter { it !in retainedMemos }
+  }
 
-      entryDao.deletePhotosForEntry(finalId)
-      if (photos.isNotEmpty()) {
-        entryDao.insertPhotos(
-          photos.mapIndexed { idx, photo ->
-            photo.copy(id = 0, entryId = finalId, sortOrder = idx)
-          }
-        )
-      }
+  private suspend fun replaceEntryChildren(
+    entryId: Long,
+    children: EntryChildren,
+  ) {
+    entryDao.deleteCrossRefsForEntry(entryId)
+    if (children.activityIds.isNotEmpty()) {
+      entryDao.insertCrossRefs(
+        children.activityIds.map { actId -> EntryActivityCrossRef(entryId = entryId, activityId = actId) },
+      )
+    }
 
-      entryDao.deleteVoiceMemosForEntry(finalId)
-      if (voiceMemos.isNotEmpty()) {
-        entryDao.insertVoiceMemos(
-          voiceMemos.map { memo ->
-            memo.copy(id = 0, entryId = finalId)
-          }
-        )
-      }
+    entryDao.deleteScaleValuesForEntry(entryId)
+    if (children.scaleValues.isNotEmpty()) {
+      entryDao.insertScaleValues(
+        children.scaleValues.map { (scaleId, value) ->
+          EntryScaleValueEntity(entryId = entryId, scaleId = scaleId, value = value)
+        },
+      )
+    }
 
-      finalId
+    entryDao.deletePhotosForEntry(entryId)
+    if (children.photos.isNotEmpty()) {
+      entryDao.insertPhotos(
+        children.photos.mapIndexed { idx, photo -> photo.copy(id = 0, entryId = entryId, sortOrder = idx) },
+      )
+    }
+
+    entryDao.deleteVoiceMemosForEntry(entryId)
+    if (children.voiceMemos.isNotEmpty()) {
+      entryDao.insertVoiceMemos(children.voiceMemos.map { memo -> memo.copy(id = 0, entryId = entryId) })
     }
   }
 
@@ -164,8 +194,13 @@ class MoodYouRepository(private val database: MoodYouDatabase) {
     entryDao.setFavorite(entryId, isFavorite, System.currentTimeMillis())
   }
 
-  suspend fun deleteEntry(entryId: Long) {
+  suspend fun deleteEntry(entryId: Long): Unit = mutateWithMediaCleanup {
+    val existing = entryDao.getEntryWithDetails(entryId)
+      ?: return@mutateWithMediaCleanup MediaMutation(Unit)
     entryDao.deleteEntryById(entryId)
+    val candidates = existing.photos.map { it.relativePath } +
+      existing.voiceMemos.map { it.relativePath }
+    MediaMutation(Unit, orphanCleaner.resolveOrphanedPaths(candidates))
   }
 
   // Mood CRUD
@@ -363,19 +398,74 @@ class MoodYouRepository(private val database: MoodYouDatabase) {
   }
 
   // Milestone CRUD
-  suspend fun saveMilestone(milestone: MilestoneEntity): Long {
-    return if (milestone.id <= 0L) {
+  suspend fun saveMilestone(milestone: MilestoneEntity): Long = mutateWithMediaCleanup {
+    if (milestone.id <= 0L) {
       val nextSort = (milestoneDao.getAllMilestones().maxOfOrNull { it.sortOrder } ?: -1) + 1
-      milestoneDao.insert(milestone.copy(sortOrder = nextSort))
+      MediaMutation(milestoneDao.insert(milestone.copy(sortOrder = nextSort)))
     } else {
+      val oldCover = milestoneDao.getById(milestone.id)?.coverPhotoPath
       milestoneDao.update(milestone)
-      milestone.id
+      val candidates = listOfNotNull(oldCover?.takeIf { it != milestone.coverPhotoPath })
+      MediaMutation(milestone.id, orphanCleaner.resolveOrphanedPaths(candidates))
     }
   }
 
-  suspend fun deleteMilestone(id: Long) {
+  suspend fun deleteMilestone(id: Long): Unit = mutateWithMediaCleanup {
+    val existing = milestoneDao.getById(id)
+      ?: return@mutateWithMediaCleanup MediaMutation(Unit)
     milestoneDao.deleteById(id)
+    val candidates = listOfNotNull(existing.coverPhotoPath)
+    MediaMutation(Unit, orphanCleaner.resolveOrphanedPaths(candidates))
   }
+
+  /**
+   * Serializes a DB mutation with its post-commit orphan cleanup via [mediaMutationLock].
+   *
+   * Never call from inside an active DB transaction (even across dispatcher switches where
+   * [RoomDatabase.inTransaction] on the calling thread cannot observe it), because Room
+   * reuses the outer transaction while cleanup runs immediately upon return. Waiting for
+   * [mediaMutationLock] is cancellable; once acquired, commit and unlink run under
+   * [NonCancellable] and cancellation is re-checked after lock release—so callers cancelled
+   * mid-save may still observe committed changes before receiving `CancellationException`.
+   * Only hard process termination between commit and unlink can leave unreferenced files.
+   */
+  private suspend fun <T> mutateWithMediaCleanup(
+    block: suspend () -> MediaMutation<T>,
+  ): T {
+    if (database.isOpen) {
+      check(!database.inTransaction()) {
+        "mutateWithMediaCleanup cannot be nested inside an active transaction"
+      }
+    }
+    val result = mediaMutationLock.withLock {
+      withContext(NonCancellable) {
+        val mutation = database.withTransaction { block() }
+        orphanCleaner.deleteOrphanedFiles(mutation.orphanedPaths)
+        mutation.value
+      }
+    }
+    currentCoroutineContext().ensureActive()
+    return result
+  }
+
+  private data class MediaMutation<T>(
+    val value: T,
+    val orphanedPaths: Set<String> = emptySet(),
+  )
+
+  private data class EntryChildren(
+    val activityIds: Set<Long>,
+    val scaleValues: Map<Long, Int>,
+    val photos: List<EntryPhotoEntity>,
+    val voiceMemos: List<EntryVoiceMemoEntity>,
+  )
+
+  private suspend fun findStillReferencedMediaPaths(paths: List<String>): Set<String> =
+    buildSet {
+      addAll(entryDao.findReferencedPhotoPaths(paths))
+      addAll(entryDao.findReferencedVoiceMemoPaths(paths))
+      addAll(milestoneDao.findReferencedCoverPhotoPaths(paths))
+    }
 
   // Quick 1-tap mood log (used by QuickMoodWidget when instant mode is enabled)
   suspend fun createQuickEntryForMood(moodId: Long): Long {
@@ -391,5 +481,9 @@ class MoodYouRepository(private val database: MoodYouDatabase) {
       isFavorite = false,
       activityIds = emptySet(),
     )
+  }
+
+  companion object {
+    private const val TAG = "MoodYouRepository"
   }
 }

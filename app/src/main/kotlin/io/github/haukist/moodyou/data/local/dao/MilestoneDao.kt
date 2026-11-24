@@ -33,4 +33,7 @@ interface MilestoneDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(milestones: List<MilestoneEntity>)
+
+  @Query("SELECT DISTINCT cover_photo_path FROM milestones WHERE cover_photo_path IN (:paths)")
+  suspend fun findReferencedCoverPhotoPaths(paths: List<String>): List<String>
 }

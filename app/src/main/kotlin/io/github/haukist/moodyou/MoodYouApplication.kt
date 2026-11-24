@@ -8,6 +8,7 @@ import android.util.Log
 import io.github.haukist.moodyou.data.backup.BackupManager
 import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
+import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MoodYouRepository
 import io.github.haukist.moodyou.domain.LockClockReading
@@ -54,7 +55,12 @@ class MoodYouApplication : Application() {
       onFailure = { msg, err -> Log.w("PinAuthenticator", msg, err) },
     )
   }
-  val repository: MoodYouRepository by lazy { MoodYouRepository(database) }
+  val repository: MoodYouRepository by lazy {
+    MoodYouRepository(
+      database = database,
+      deleteMediaFile = { path -> MediaStorageHelper.deleteRelativeFile(filesDir, path) },
+    )
+  }
   val backupManager: BackupManager by lazy {
     BackupManager(database, preferencesRepository, filesDir)
   }

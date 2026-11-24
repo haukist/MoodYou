@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,6 +21,7 @@ data class ImportedPhoto(
 
 /** Manages app-private storage for entry photos and voice memos. */
 object MediaStorageHelper {
+  private const val TAG = "MediaStorageHelper"
   private const val PHOTOS_DIR = MediaPathValidator.PHOTOS_DIR
   private const val VOICE_MEMOS_DIR = MediaPathValidator.VOICE_MEMOS_DIR
   private const val MAX_DIMENSION_PX = 1600
@@ -27,12 +29,23 @@ object MediaStorageHelper {
   fun resolveSafeFile(context: Context, relativePath: String): File? =
     MediaPathValidator.resolveSafeMediaFile(context.filesDir, relativePath)
 
-  fun deleteRelativeFile(context: Context, relativePath: String) {
-    runCatching {
-      val file = resolveSafeFile(context, relativePath) ?: return
-      if (file.exists()) file.delete()
+  /** Deletes a validated app-private media file under [filesDir], returning true if removed. */
+  fun deleteRelativeFile(filesDir: File, relativePath: String): Boolean =
+    try {
+      val file = MediaPathValidator.resolveSafeMediaFile(filesDir, relativePath) ?: return false
+      if (!file.isFile) return false
+      val deleted = file.delete()
+      if (!deleted) {
+        Log.w(TAG, "Failed to delete existing media file")
+      }
+      deleted
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to delete media file", e)
+      false
     }
-  }
+
+  fun deleteRelativeFile(context: Context, relativePath: String): Boolean =
+    deleteRelativeFile(context.filesDir, relativePath)
 
   fun createVoiceMemoFile(context: Context): Pair<File, String> {
     val dir = File(context.filesDir, VOICE_MEMOS_DIR).apply { mkdirs() }

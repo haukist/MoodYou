@@ -101,6 +101,9 @@ interface EntryDao {
   @Query("DELETE FROM entry_photos")
   suspend fun clearPhotos()
 
+  @Query("SELECT DISTINCT relative_path FROM entry_photos WHERE relative_path IN (:paths)")
+  suspend fun findReferencedPhotoPaths(paths: List<String>): List<String>
+
   // Voice memos
   @Query("SELECT * FROM entry_voice_memos ORDER BY entry_id ASC, id ASC")
   suspend fun getAllVoiceMemos(): List<EntryVoiceMemoEntity>
@@ -113,4 +116,7 @@ interface EntryDao {
 
   @Query("DELETE FROM entry_voice_memos")
   suspend fun clearVoiceMemos()
+
+  @Query("SELECT DISTINCT relative_path FROM entry_voice_memos WHERE relative_path IN (:paths)")
+  suspend fun findReferencedVoiceMemoPaths(paths: List<String>): List<String>
 }
