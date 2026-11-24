@@ -63,38 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.haukist.moodyou.domain.AppLockState
-import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.ui.MoodYouViewModel
 import io.github.haukist.moodyou.ui.components.PinLockScreen
-import io.github.haukist.moodyou.ui.screens.achievements.AchievementsScreen
-import io.github.haukist.moodyou.ui.screens.calendar.CalendarScreen
-import io.github.haukist.moodyou.ui.screens.calendar.YearInPixelsScreen
 import io.github.haukist.moodyou.ui.screens.editor.EditorDraftStatus
 import io.github.haukist.moodyou.ui.screens.editor.EditorExternalControl
-import io.github.haukist.moodyou.ui.screens.editor.EditorSaveState
-import io.github.haukist.moodyou.ui.screens.editor.EditorSessionParams
-import io.github.haukist.moodyou.ui.screens.editor.EntryEditorScreen
-import io.github.haukist.moodyou.ui.screens.editor.buildEditorSessionKey
-import io.github.haukist.moodyou.ui.screens.entries.EntriesScreen
-import io.github.haukist.moodyou.ui.screens.export.PdfExportScreen
-import io.github.haukist.moodyou.ui.screens.goals.GoalsScreen
-import io.github.haukist.moodyou.ui.screens.manage.EditActivitiesScreen
-import io.github.haukist.moodyou.ui.screens.manage.EditMoodsScreen
-import io.github.haukist.moodyou.ui.screens.manage.EditScalesScreen
-import io.github.haukist.moodyou.ui.screens.manage.PhotoGalleryScreen
-import io.github.haukist.moodyou.ui.screens.manage.RemindersScreen
-import io.github.haukist.moodyou.ui.screens.manage.WritingTemplatesScreen
-import io.github.haukist.moodyou.ui.screens.memories.MemoriesScreen
-import io.github.haukist.moodyou.ui.screens.milestones.MilestonesScreen
 import io.github.haukist.moodyou.ui.screens.more.DaylioImportScreen
-import io.github.haukist.moodyou.ui.screens.more.MoreScreen
-import io.github.haukist.moodyou.ui.screens.reports.ReportsScreen
-import io.github.haukist.moodyou.ui.screens.search.SearchScreen
-import io.github.haukist.moodyou.ui.screens.stats.StatsScreen
 import io.github.haukist.moodyou.ui.screens.widgets.WidgetsScreen
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
@@ -208,34 +184,15 @@ fun MoodYouApp(
   targetRouteTrigger: String? = null,
   onConsumeTargetRouteTrigger: () -> Unit = {},
 ) {
-  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
+  val showSnackbarMessage: (String) -> Unit = remember(scope, snackbarHostState) {
+    { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+  }
 
   val isReady by viewModel.isReady.collectAsStateWithLifecycle()
   val lockState by viewModel.lockState.collectAsStateWithLifecycle()
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-  val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
-  val monthEntries by viewModel.entriesForSelectedMonth.collectAsStateWithLifecycle()
-  val allEntries by viewModel.allEntries.collectAsStateWithLifecycle()
-  val loggedDates by viewModel.loggedDates.collectAsStateWithLifecycle()
-  val activeMoods by viewModel.activeMoods.collectAsStateWithLifecycle()
-  val allMoods by viewModel.allMoods.collectAsStateWithLifecycle()
-  val activeGroups by viewModel.activeActivityGroups.collectAsStateWithLifecycle()
-  val allGroups by viewModel.allActivityGroups.collectAsStateWithLifecycle()
-  val activeActivities by viewModel.activeActivities.collectAsStateWithLifecycle()
-  val allActivities by viewModel.allActivities.collectAsStateWithLifecycle()
-  val reminders by viewModel.reminders.collectAsStateWithLifecycle()
-  val activeScales by viewModel.activeScales.collectAsStateWithLifecycle()
-  val allScales by viewModel.allScales.collectAsStateWithLifecycle()
-  val writingTemplates by viewModel.writingTemplates.collectAsStateWithLifecycle()
-  val allGoals by viewModel.allGoals.collectAsStateWithLifecycle()
-  val allPhotos by viewModel.allPhotos.collectAsStateWithLifecycle()
-  val milestones by viewModel.milestones.collectAsStateWithLifecycle()
-  val memoriesSnapshot by viewModel.memoriesSnapshot.collectAsStateWithLifecycle()
-  val achievementsSummary by viewModel.achievementsSummary.collectAsStateWithLifecycle()
-  val editorSaveStates by viewModel.editorSaveStates.collectAsStateWithLifecycle()
-  val scalesById = remember(allScales) { allScales.associateBy { it.id } }
 
   var currentTab by rememberSaveable { mutableStateOf(MainTab.ENTRIES) }
   var backStackState by rememberSaveable(stateSaver = MoodYouBackStackSaver) {
@@ -264,9 +221,14 @@ fun MoodYouApp(
       viewModel.clearEditorSaveStatesForEntry(removedId)
     }
   }
-  val navigateTo: (MoodYouRoute) -> Unit = { route ->
-    fabExpanded = false
-    updateBackStack { pushMoodYouRoute(it, route) }
+  val navigateTo: (MoodYouRoute) -> Unit = remember(viewModel, routeSaveableStateHolder) {
+    { route ->
+      fabExpanded = false
+      updateBackStack { pushMoodYouRoute(it, route) }
+    }
+  }
+  val hostCallbacks = remember(navigateTo, showSnackbarMessage) {
+    HostCallbacks(onNavigate = navigateTo, onShowMessage = showSnackbarMessage)
   }
   val navigateBackFrom: (Long) -> Unit = { entryId ->
     updateBackStack { popMoodYouRoute(it, expectedEntryId = entryId) }
@@ -482,157 +444,45 @@ fun MoodYouApp(
               label = "tabContent",
             ) { tab ->
               when (tab) {
-                MainTab.ENTRIES -> EntriesScreen(
-                  yearMonth = selectedMonth,
-                  entries = monthEntries,
-                  onPreviousMonth = viewModel::previousMonth,
-                  onNextMonth = viewModel::nextMonth,
-                  onSearchClick = { navigateTo(MoodYouRoute.Search()) },
-                  onEntryClick = { id -> navigateTo(MoodYouRoute.Editor(entryId = id)) },
-                  onToggleFavorite = { item ->
-                    viewModel.toggleFavorite(item.entry.id, !item.entry.isFavorite)
-                  },
-                  onDeleteEntry = viewModel::deleteEntry,
-                  onCreateTodayEntry = {
-                    navigateTo(MoodYouRoute.Editor(entryId = null, initialDate = LocalDate.now()))
-                  },
+                MainTab.ENTRIES -> EntriesTabHost(
+                  viewModel = viewModel,
                   bottomContentPadding = innerPadding,
-                  scalesById = scalesById,
-                  voiceMemoController = viewModel.voiceMemoController,
-                  memoriesSnapshot = memoriesSnapshot,
-                  onOpenMemories = { navigateTo(MoodYouRoute.Memories) },
+                  onNavigate = navigateTo,
                 )
 
-                MainTab.STATS -> StatsScreen(
-                  yearMonth = selectedMonth,
-                  monthEntries = monthEntries,
-                  allLoggedDates = loggedDates,
-                  moods = activeMoods,
-                  onPreviousMonth = viewModel::previousMonth,
-                  onNextMonth = viewModel::nextMonth,
-                  onSearchClick = { navigateTo(MoodYouRoute.Search()) },
-                  onCreateEntryForDate = { date ->
-                    navigateTo(MoodYouRoute.Editor(entryId = null, initialDate = date))
-                  },
-                  onActivityClick = { activityId ->
-                    navigateTo(MoodYouRoute.Search(initialActivityId = activityId))
-                  },
-                  bottomContentPadding = innerPadding,
-                  scales = activeScales,
+                MainTab.STATS -> StatsTabHost(
+                  viewModel = viewModel,
                   startOfWeek = preferences.startOfWeek,
-                  onOpenReports = { navigateTo(MoodYouRoute.Reports) },
-                  onOpenYearInPixels = { navigateTo(MoodYouRoute.YearInPixels) },
-                  achievementsSummary = achievementsSummary,
-                  onOpenAchievements = { navigateTo(MoodYouRoute.Achievements) },
+                  bottomContentPadding = innerPadding,
+                  onNavigate = navigateTo,
                 )
 
-                MainTab.GOALS -> GoalsScreen(
-                  goals = allGoals,
-                  activities = allActivities,
-                  allEntries = allEntries,
+                MainTab.GOALS -> GoalsTabHost(
+                  viewModel = viewModel,
                   startOfWeek = preferences.startOfWeek,
-                  onAddGoalExistingActivity = viewModel::addGoal,
-                  onAddGoalNewActivity = viewModel::addGoalWithNewActivity,
-                  onAdoptPreset = { preset ->
-                    val matched = allActivities.firstOrNull { !it.isArchived && it.name == preset.activityName }
-                    if (matched != null) {
-                      viewModel.addGoal(matched.id, preset.title, preset.repeatType, preset.targetCount)
-                    } else {
-                      viewModel.addGoalWithNewActivity(
-                        activityName = preset.activityName,
-                        iconKey = preset.iconKey,
-                        goalTitle = preset.title,
-                        repeatType = preset.repeatType,
-                        targetCount = preset.targetCount,
-                      )
-                    }
-                  },
+                  bottomContentPadding = innerPadding,
                   onQuickLogGoal = { goal ->
                     scope.launch {
-                      viewModel.quickLogGoalToday(goal)
-                      snackbarHostState.showSnackbar("「${goal.title}」を達成記録しました")
+                      runCatching { viewModel.quickLogGoalToday(goal) }
+                        .onSuccess { showSnackbarMessage("「${goal.title}」を達成記録しました") }
+                        .onFailure { showSnackbarMessage("記録に失敗しました") }
                     }
                   },
-                  onLogGoalWithEditor = { goal ->
-                    navigateTo(
-                      MoodYouRoute.Editor(
-                        entryId = null,
-                        initialDate = LocalDate.now(),
-                        preselectedActivityIds = setOf(goal.activityId),
-                      )
-                    )
-                  },
-                  onSetGoalArchived = viewModel::setGoalArchived,
-                  onDeleteGoal = viewModel::deleteGoal,
-                  bottomContentPadding = innerPadding,
+                  callbacks = hostCallbacks,
                 )
 
-                MainTab.CALENDAR -> CalendarScreen(
-                  yearMonth = selectedMonth,
-                  entries = monthEntries,
-                  moods = activeMoods,
-                  activities = activeActivities,
+                MainTab.CALENDAR -> CalendarTabHost(
+                  viewModel = viewModel,
                   startOfWeek = preferences.startOfWeek,
-                  onPreviousMonth = viewModel::previousMonth,
-                  onNextMonth = viewModel::nextMonth,
-                  onSearchClick = { navigateTo(MoodYouRoute.Search()) },
-                  onCreateEntryForDate = { date ->
-                    navigateTo(MoodYouRoute.Editor(entryId = null, initialDate = date))
-                  },
-                  onEditEntry = { id -> navigateTo(MoodYouRoute.Editor(entryId = id)) },
                   bottomContentPadding = innerPadding,
-                  onOpenYearInPixels = { navigateTo(MoodYouRoute.YearInPixels) },
-                  milestones = milestones,
-                  onOpenMilestones = { navigateTo(MoodYouRoute.Milestones) },
+                  onNavigate = navigateTo,
                 )
 
-                MainTab.MORE -> MoreScreen(
+                MainTab.MORE -> MoreTabHost(
+                  viewModel = viewModel,
                   preferences = preferences,
-                  enabledReminderCount = reminders.count { it.isEnabled },
-                  onOpenEditMoods = { navigateTo(MoodYouRoute.EditMoods) },
-                  onOpenEditActivities = { navigateTo(MoodYouRoute.EditActivities) },
-                  onOpenReminders = { navigateTo(MoodYouRoute.Reminders) },
-                  onThemeModeChange = viewModel::setThemeMode,
-                  onPaletteChange = viewModel::setPaletteId,
-                  onDynamicColorChange = viewModel::setUseDynamicColor,
-                  onStartOfWeekChange = viewModel::setStartOfWeek,
-                  onAskAfterMidnightChange = viewModel::setAskAfterMidnight,
-                  onSetPin = viewModel::setPin,
-                  onClearPin = viewModel::clearPin,
-                  onVerifyPin = viewModel::verifyPin,
-                  onBiometricChange = viewModel::setBiometricEnabled,
-                  onExportBackupZip = viewModel::exportBackupZip,
-                  onImportBackup = { stream ->
-                    viewModel.importBackupBytes(context, stream.readBytes(), null)
-                  },
-                  onExportCsv = viewModel::exportCsvToStream,
-                  onShareCsv = { viewModel.prepareCsvShareUri(context) },
-                  onShowMessage = { msg ->
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                  },
                   bottomContentPadding = innerPadding,
-                  onOpenEditScales = { navigateTo(MoodYouRoute.EditScales) },
-                  onOpenTemplates = { navigateTo(MoodYouRoute.WritingTemplates) },
-                  onOpenPhotoGallery = { navigateTo(MoodYouRoute.PhotoGallery) },
-                  onOpenReports = { navigateTo(MoodYouRoute.Reports) },
-                  onOpenYearInPixels = { navigateTo(MoodYouRoute.YearInPixels) },
-                  onAmoledDarkChange = viewModel::setAmoledDark,
-                  onSaveCustomPaletteHexes = viewModel::setCustomPaletteHexes,
-                  onOpenMemories = { navigateTo(MoodYouRoute.Memories) },
-                  onOpenMilestones = { navigateTo(MoodYouRoute.Milestones) },
-                  onOpenAchievements = { navigateTo(MoodYouRoute.Achievements) },
-                  onOpenWidgets = { navigateTo(MoodYouRoute.Widgets) },
-                  onOpenDaylioImport = { navigateTo(MoodYouRoute.DaylioImport) },
-                  onOpenPdfExport = { navigateTo(MoodYouRoute.PdfExport()) },
-                  onExportEncryptedBackup = viewModel::exportEncryptedBackup,
-                  isEncryptedBackupBytes = viewModel::isEncryptedBackupBytes,
-                  onImportBackupBytes = { bytes, pass ->
-                    viewModel.importBackupBytes(context, bytes, pass)
-                  },
-                  onSelectAutoBackupFolder = viewModel::setAutoBackupFolder,
-                  onAutoBackupFrequencyChange = viewModel::setAutoBackupFrequency,
-                  onAutoBackupEncryptionChange = viewModel::setAutoBackupEncryption,
-                  onRunSafBackupNow = viewModel::runSafAutoBackupNow,
+                  callbacks = hostCallbacks,
                 )
               }
             }
@@ -640,25 +490,6 @@ fun MoodYouApp(
         }
 
         is MoodYouRoute.Editor -> {
-          val editorSessionKey = remember(
-            entry.id,
-            route.entryId,
-            route.initialDate,
-            route.preselectedActivityIds,
-            route.preselectedMoodId,
-            route.requestNonce,
-          ) {
-            buildEditorSessionKey(
-              EditorSessionParams(
-                entryId = route.entryId,
-                initialDate = route.initialDate,
-                preselectedActivityIds = route.preselectedActivityIds,
-                preselectedMoodId = route.preselectedMoodId,
-                requestNonce = route.requestNonce,
-                stackEntryId = entry.id,
-              )
-            )
-          }
           val editorControl = remember(entry.id, externalDiscardNonce) {
             EditorExternalControl(
               discardNonce = externalDiscardNonce,
@@ -677,174 +508,103 @@ fun MoodYouApp(
               },
             )
           }
-          EntryEditorScreen(
-            entryId = route.entryId,
-            initialDate = route.initialDate,
-            askAfterMidnight = preferences.askAfterMidnight,
-            moods = activeMoods,
-            activityGroups = activeGroups,
-            activities = activeActivities,
-            loadExisting = viewModel::getEntryForEdit,
-            onToggleGroupCollapsed = viewModel::toggleGroupCollapsed,
-            onQuickAddActivity = viewModel::addActivity,
-            onSubmitSave = viewModel::submitEntrySave,
-            onBack = { navigateBackFrom(entry.id) },
-            preselectedActivityIds = route.preselectedActivityIds,
-            preselectedMoodId = route.preselectedMoodId,
-            requestNonce = route.requestNonce,
+          EditorRouteHost(
+            viewModel = viewModel,
+            route = route,
             stackEntryId = entry.id,
-            scales = activeScales,
-            templates = writingTemplates,
-            voiceMemoController = viewModel.voiceMemoController,
-            saveState = editorSaveStates[editorSessionKey] ?: EditorSaveState.IDLE,
-            onConsumeSaveState = viewModel::clearEditorSaveState,
-            onDeleteDraftMedia = viewModel::deleteDraftMediaPaths,
+            askAfterMidnight = preferences.askAfterMidnight,
             externalControl = editorControl,
+            onBack = { navigateBackFrom(entry.id) },
           )
         }
 
-        is MoodYouRoute.Search -> SearchScreen(
-          allEntries = allEntries,
-          moods = activeMoods,
-          activities = activeActivities,
-          initialActivityId = route.initialActivityId,
-          onEntryClick = { id -> navigateTo(MoodYouRoute.Editor(entryId = id)) },
-          onToggleFavorite = { item ->
-            viewModel.toggleFavorite(item.entry.id, !item.entry.isFavorite)
-          },
-          onDeleteEntry = viewModel::deleteEntry,
-          onBack = { navigateBackFrom(entry.id) },
-          scalesById = scalesById,
-          voiceMemoController = viewModel.voiceMemoController,
-        )
-
-        MoodYouRoute.EditMoods -> EditMoodsScreen(
-          moods = allMoods,
-          onAddMood = viewModel::addCustomMood,
-          onRenameMood = viewModel::renameMood,
-          onSetArchived = viewModel::setMoodArchived,
+        is MoodYouRoute.Search -> SearchRouteHost(
+          viewModel = viewModel,
+          route = route,
+          onNavigate = navigateTo,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.EditActivities -> EditActivitiesScreen(
-          groups = allGroups,
-          activities = allActivities,
-          onAddGroup = viewModel::addActivityGroup,
-          onRenameGroup = viewModel::renameActivityGroup,
-          onSetGroupArchived = viewModel::setActivityGroupArchived,
-          onAddActivity = viewModel::addActivity,
-          onUpdateActivity = viewModel::updateActivity,
-          onSetActivityArchived = viewModel::setActivityArchived,
+        MoodYouRoute.EditMoods -> EditMoodsRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.EditScales -> EditScalesScreen(
-          scales = allScales,
-          onAddPreset = viewModel::addPresetScale,
-          onAddCustom = viewModel::addScale,
-          onSetArchived = viewModel::setScaleArchived,
+        MoodYouRoute.EditActivities -> EditActivitiesRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.WritingTemplates -> WritingTemplatesScreen(
-          templates = writingTemplates,
-          onAddTemplate = viewModel::addWritingTemplate,
-          onUpdateTemplate = viewModel::updateWritingTemplate,
-          onDeleteTemplate = viewModel::deleteWritingTemplate,
-          onRestoreDefaults = viewModel::restoreBuiltinTemplates,
+        MoodYouRoute.EditScales -> EditScalesRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.PhotoGallery -> PhotoGalleryScreen(
-          photos = allPhotos,
-          onOpenEntry = { entryId -> navigateTo(MoodYouRoute.Editor(entryId = entryId)) },
+        MoodYouRoute.WritingTemplates -> WritingTemplatesRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.Reports -> ReportsScreen(
-          allEntries = allEntries,
-          moods = activeMoods,
+        MoodYouRoute.PhotoGallery -> PhotoGalleryRouteHost(
+          viewModel = viewModel,
+          onNavigate = navigateTo,
+          onBack = { navigateBackFrom(entry.id) },
+        )
+
+        MoodYouRoute.Reports -> ReportsRouteHost(
+          viewModel = viewModel,
           startOfWeek = preferences.startOfWeek,
-          onBack = { navigateBackFrom(entry.id) },
-          onOpenPdfExport = { start, end, label ->
-            navigateTo(
-              MoodYouRoute.PdfExport(
-                initialStartDate = start,
-                initialEndDate = end,
-                initialPeriodLabel = label,
-              )
-            )
-          },
-        )
-
-        MoodYouRoute.YearInPixels -> YearInPixelsScreen(
-          allEntries = allEntries,
-          moods = activeMoods,
-          onEditEntry = { id -> navigateTo(MoodYouRoute.Editor(entryId = id)) },
-          onCreateEntryForDate = { date ->
-            navigateTo(MoodYouRoute.Editor(entryId = null, initialDate = date))
-          },
+          onNavigate = navigateTo,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.Reminders -> RemindersScreen(
-          reminders = reminders,
-          onSaveReminder = { reminder -> viewModel.saveReminder(context, reminder) },
-          onToggleReminder = { reminder, enabled -> viewModel.toggleReminder(context, reminder, enabled) },
-          onDeleteReminder = { id -> viewModel.deleteReminder(context, id) },
-          onSendTestNotification = { message -> viewModel.sendTestReminderNotification(context, message) },
+        MoodYouRoute.YearInPixels -> YearInPixelsRouteHost(
+          viewModel = viewModel,
+          onNavigate = navigateTo,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.Milestones -> MilestonesScreen(
-          milestones = milestones,
-          onSaveMilestone = viewModel::saveMilestone,
-          onDeleteMilestone = viewModel::deleteMilestone,
+        MoodYouRoute.Reminders -> RemindersRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.Memories -> MemoriesScreen(
-          snapshot = memoriesSnapshot,
+        MoodYouRoute.Milestones -> MilestonesRouteHost(
+          viewModel = viewModel,
+          onBack = { navigateBackFrom(entry.id) },
+        )
+
+        MoodYouRoute.Memories -> MemoriesRouteHost(
+          viewModel = viewModel,
           excludedMoodGroups = preferences.excludedMemoryMoodGroups,
           memoriesNotificationEnabled = preferences.memoriesNotificationEnabled,
-          scalesById = scalesById,
-          voiceMemoController = viewModel.voiceMemoController,
-          onExcludedGroupsChange = viewModel::setExcludedMemoryMoodGroups,
-          onNotificationEnabledChange = viewModel::setMemoriesNotificationEnabled,
-          onEntryClick = { id -> navigateTo(MoodYouRoute.Editor(entryId = id)) },
-          onToggleFavorite = { item ->
-            viewModel.toggleFavorite(item.entry.id, !item.entry.isFavorite)
-          },
+          onNavigate = navigateTo,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.Achievements -> AchievementsScreen(
-          summary = achievementsSummary,
+        MoodYouRoute.Achievements -> AchievementsRouteHost(
+          viewModel = viewModel,
           onBack = { navigateBackFrom(entry.id) },
         )
 
         MoodYouRoute.Widgets -> WidgetsScreen(
           widgetQuickLogInstant = preferences.widgetQuickLogInstant,
           onQuickLogInstantChange = viewModel::setWidgetQuickLogInstant,
-          onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+          onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        is MoodYouRoute.PdfExport -> PdfExportScreen(
-          allEntries = allEntries,
-          initialStartDate = route.initialStartDate,
-          initialEndDate = route.initialEndDate,
-          initialPeriodLabel = route.initialPeriodLabel,
-          onExportPdfStream = viewModel::exportPdfToStream,
-          onPreparePdfShare = { opts -> viewModel.preparePdfShareUri(context, opts) },
-          onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+        is MoodYouRoute.PdfExport -> PdfExportRouteHost(
+          viewModel = viewModel,
+          route = route,
+          onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )
 
         MoodYouRoute.DaylioImport -> DaylioImportScreen(
           onPreviewImport = viewModel::previewDaylioImport,
           onExecuteMergeImport = viewModel::executeDaylioMergeImport,
-          onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+          onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )
       }
