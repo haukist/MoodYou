@@ -17,6 +17,11 @@ object CsvExporter {
   private const val HEADER =
     "full_date,date,weekday,time,mood,mood_level,activities,note_title,note,is_favorite"
   private val shortDateFormatter = DateTimeFormatter.ofPattern("MM/dd", Locale.JAPAN)
+  private const val CONTROL_TRIGGERS = "\t\r\n"
+  private const val FORMULA_TRIGGERS = "=+-@"
+  private const val QUOTE_TRIGGERS = ",\"\n\r;\t"
+  private const val SEGMENT_DELIMITERS = ";\t"
+  private const val SEGMENT_BOUNDARIES = ";\t\r\n"
 
   fun generateCsvString(
     entries: List<EntryWithDetails>,
@@ -42,25 +47,33 @@ object CsvExporter {
       val activitiesJoined = item.activities.joinToString(" | ") { it.name }
 
       val row = listOf(
-        item.entry.logicalDate,
-        shortDate,
-        weekday,
-        time,
-        item.mood.name,
-        item.mood.groupId.toString(),
-        activitiesJoined,
-        item.entry.noteTitle,
-        item.entry.noteText,
-        if (item.entry.isFavorite) "true" else "false",
-      ).joinToString(",") { escapeCsvField(it) }
+        toSafeCsvCell(logicalDate.toString()),
+        escapeCsvField(shortDate),
+        escapeCsvField(weekday),
+        escapeCsvField(time),
+        toSafeCsvCell(item.mood.name),
+        escapeCsvField(item.mood.groupId.toString()),
+        toSafeCsvCell(activitiesJoined),
+        toSafeCsvCell(item.entry.noteTitle),
+        toSafeCsvCell(item.entry.noteText),
+        escapeCsvField(if (item.entry.isFavorite) "true" else "false"),
+      ).joinToString(",")
 
       sb.append(row).append("\r\n")
     }
     return sb.toString()
   }
 
-  fun writeCsvToStream(entries: List<EntryWithDetails>, outputStream: OutputStream) {
-    val content = generateCsvString(entries)
+  /**
+   * Formats [entries] as UTF-8 BOM CSV in [zoneId] and writes it to [outputStream].
+   * Ownership: closes [outputStream] when done.
+   */
+  fun writeCsvToStream(
+    entries: List<EntryWithDetails>,
+    outputStream: OutputStream,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+  ) {
+    val content = generateCsvString(entries, zoneId)
     outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
       writer.write(content)
     }
@@ -74,12 +87,47 @@ object CsvExporter {
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
   }
 
+  /**
+   * Neutralizes OWASP CSV Injection (CWE-1236) on user-editable text cells:
+   * - Prefixes control triggers (`\t`, `\r`, `\n`) and leading-whitespace formula triggers (`=`,
+   *   `+`, `-`, `@`, using Kotlin `Char.isWhitespace()` which includes Unicode Zs `\u00A0`/`\u3000`)
+   *   with `'`.
+   * - When the cell contains `;` or `\t`, also prefixes any formula trigger following a segment
+   *   boundary (`;`, `\t`, `\r`, `\n`) plus optional Unicode whitespace, which protects both
+   *   semicolon/TSV splitters and line-leading triggers inside such cells.
+   *
+   * Tradeoff: spreadsheet apps may display `'` literally on user text starting with bullets/operators
+   * (so normal system date/numeric/boolean columns bypass this step via [escapeCsvField]).
+   */
+  internal fun sanitizeCsvFormula(value: String): String {
+    if (value.isEmpty()) return value
+    val neutralized =
+      if (value.any { it in SEGMENT_DELIMITERS }) neutralizeSegments(value) else value
+    return if (needsLeadingPrefix(value)) "'$neutralized" else neutralized
+  }
+
+  private fun needsLeadingPrefix(value: String): Boolean {
+    if (value[0] in CONTROL_TRIGGERS) return true
+    val firstVisible = value.firstOrNull { !it.isWhitespace() } ?: return false
+    return firstVisible in FORMULA_TRIGGERS
+  }
+
+  /** Prefixes `'` to formula triggers that follow a segment boundary plus optional whitespace. */
+  private fun neutralizeSegments(value: String): String = buildString(value.length + 8) {
+    var atBoundary = false
+    for (c in value) {
+      if (atBoundary && c in FORMULA_TRIGGERS) append('\'')
+      append(c)
+      atBoundary = c in SEGMENT_BOUNDARIES || (atBoundary && c.isWhitespace())
+    }
+  }
+
+  /** Escapes [value] using RFC 4180 quoting (plus `;` and `\t` quoting). */
   internal fun escapeCsvField(value: String): String {
-    val needsQuotes = value.contains(',') ||
-      value.contains('"') ||
-      value.contains('\n') ||
-      value.contains('\r')
-    if (!needsQuotes) return value
+    if (value.none { it in QUOTE_TRIGGERS }) return value
     return "\"" + value.replace("\"", "\"\"") + "\""
   }
+
+  /** Encodes a CSV cell using CWE-1236 formula neutralization before RFC 4180 quoting. */
+  internal fun toSafeCsvCell(value: String): String = escapeCsvField(sanitizeCsvFormula(value))
 }
