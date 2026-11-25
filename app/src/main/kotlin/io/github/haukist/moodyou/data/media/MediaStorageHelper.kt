@@ -117,18 +117,43 @@ object MediaStorageHelper {
     }.getOrNull()
   }
 
-  private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+  /**
+   * Returns [bitmap] transformed for an EXIF [orientation] tag (all eight values, including the
+   * mirrored TRANSPOSE/TRANSVERSE cases), or [bitmap] itself when no transform is needed.
+   * The caller owns both the input and a newly created result.
+   */
+  internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     val matrix = Matrix()
     when (orientation) {
-      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
-      ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+        matrix.setRotate(180f)
+        matrix.postScale(-1f, 1f)
+      }
+      ExifInterface.ORIENTATION_TRANSPOSE -> {
+        matrix.setRotate(90f)
+        matrix.postScale(-1f, 1f)
+      }
+      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+      ExifInterface.ORIENTATION_TRANSVERSE -> {
+        matrix.setRotate(-90f)
+        matrix.postScale(-1f, 1f)
+      }
+      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
       else -> return bitmap
     }
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
   }
+
+  /** Reads the EXIF orientation tag of a local [file], defaulting to NORMAL on any failure. */
+  internal fun readExifOrientation(file: File): Int =
+    runCatching {
+      ExifInterface(file.absolutePath).getAttributeInt(
+        ExifInterface.TAG_ORIENTATION,
+        ExifInterface.ORIENTATION_NORMAL,
+      )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
   private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
     val maxSide = maxOf(bitmap.width, bitmap.height)

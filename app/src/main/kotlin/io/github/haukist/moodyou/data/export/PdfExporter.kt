@@ -19,6 +19,7 @@ import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.media.MediaPathValidator
+import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.domain.MarkdownFormatter
 import io.github.haukist.moodyou.domain.StatsCalculator
@@ -46,6 +47,35 @@ object PdfExporter {
   private const val MARGIN_TOP = 46f
   private const val MARGIN_BOTTOM = 48f
   private const val CONTENT_WIDTH = (PAGE_WIDTH - MARGIN_X * 2).toInt()
+  private const val PAGE_CONTENT_HEIGHT = PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM
+
+  /**
+   * Splits laid-out text lines into page slices. The first slice is drawn in the
+   * [firstPageAvailable] height left on the current page; each subsequent slice starts on a fresh
+   * page of [fullPageAvailable] height. A single line taller than a page is still emitted alone so
+   * layout always progresses. Returns inclusive line index ranges covering every line in order.
+   */
+  internal fun paginateTextLines(
+    lineTops: IntArray,
+    lineBottoms: IntArray,
+    firstPageAvailable: Float,
+    fullPageAvailable: Float,
+  ): List<IntRange> {
+    require(lineTops.size == lineBottoms.size) { "line arrays must have equal length" }
+    val slices = ArrayList<IntRange>()
+    var line = 0
+    var available = firstPageAvailable
+    while (line < lineTops.size) {
+      val top = lineTops[line]
+      var end = line
+      while (end < lineTops.size && lineBottoms[end] - top <= available) end++
+      if (end == line) end = line + 1
+      slices += line until end
+      line = end
+      available = fullPageAvailable
+    }
+    return slices
+  }
 
   private val dateHeaderFmt = DateTimeFormatter.ofPattern("yyyy/MM/dd (E)", Locale.JAPAN)
 
@@ -172,12 +202,42 @@ object PdfExporter {
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(2f, 1.15f)
         .build()
-      ensureSpace(layout.height + extraBottomGap)
-      canvas!!.save()
-      canvas!!.translate(x, cursorY)
-      layout.draw(canvas!!)
-      canvas!!.restore()
-      cursorY += layout.height + extraBottomGap
+      if (layout.height + extraBottomGap <= PAGE_CONTENT_HEIGHT) {
+        // Fits on one page: keep the paragraph together, moving to a new page if needed.
+        ensureSpace(layout.height + extraBottomGap)
+        canvas!!.save()
+        canvas!!.translate(x, cursorY)
+        layout.draw(canvas!!)
+        canvas!!.restore()
+        cursorY += layout.height + extraBottomGap
+        return
+      }
+
+      // Taller than a page: flow line slices across as many pages as needed instead of letting
+      // the overflow be silently clipped at the page bottom.
+      val lineCount = layout.lineCount
+      val lineTops = IntArray(lineCount) { layout.getLineTop(it) }
+      val lineBottoms = IntArray(lineCount) { layout.getLineBottom(it) }
+      ensureSpace((lineBottoms[0] - lineTops[0]).toFloat())
+      val slices = paginateTextLines(
+        lineTops = lineTops,
+        lineBottoms = lineBottoms,
+        firstPageAvailable = PAGE_HEIGHT - MARGIN_BOTTOM - cursorY,
+        fullPageAvailable = PAGE_CONTENT_HEIGHT,
+      )
+      slices.forEachIndexed { index, slice ->
+        if (index > 0) startNewPage()
+        val sliceTop = lineTops[slice.first].toFloat()
+        val sliceBottom = lineBottoms[slice.last].toFloat()
+        val activeCanvas = canvas!!
+        activeCanvas.save()
+        activeCanvas.translate(x, cursorY - sliceTop)
+        activeCanvas.clipRect(-x, sliceTop, PAGE_WIDTH.toFloat(), sliceBottom)
+        layout.draw(activeCanvas)
+        activeCanvas.restore()
+        cursorY += sliceBottom - sliceTop
+      }
+      cursorY += extraBottomGap
     }
 
     startNewPage()
@@ -412,16 +472,28 @@ object PdfExporter {
   }
 
   private fun decodeDownsampledBitmap(file: File, targetSizePx: Int): Bitmap? {
-    if (!file.exists() || !file.isFile) return null
+    if (!file.isFile) return null
     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+    if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
     val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
     var sampleSize = 1
     while (maxDim / sampleSize > targetSizePx * 2) {
       sampleSize *= 2
     }
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    return runCatching { BitmapFactory.decodeFile(file.absolutePath, decodeOpts) }.getOrNull()
+    val decodeOpts = BitmapFactory.Options().apply {
+      inSampleSize = sampleSize
+      // Thumbnails are drawn opaque onto a white page; 565 halves pixel memory per thumbnail.
+      inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, decodeOpts) }.getOrNull()
+      ?: return null
+    // Imported originals (e.g. from Daylio) may still carry an EXIF rotation tag.
+    val orientation = MediaStorageHelper.readExifOrientation(file)
+    val oriented = runCatching { MediaStorageHelper.applyExifOrientation(decoded, orientation) }
+      .getOrElse { decoded }
+    if (oriented !== decoded) decoded.recycle()
+    return oriented
   }
 
   private fun drawCenterCroppedBitmap(canvas: Canvas, bitmap: Bitmap, dest: RectF) {
