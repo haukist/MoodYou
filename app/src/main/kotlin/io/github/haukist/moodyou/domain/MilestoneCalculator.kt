@@ -78,13 +78,16 @@ object MilestoneCalculator {
     for (status in evaluateAll(milestones, today)) {
       val m = status.milestone
       val target = status.nextOccurrence
+      // Offsets are computed backwards from the target. `today.plusMonths(1)` clamps month ends
+      // (e.g. Feb 28 -> Mar 28), so Mar 29-31 targets never matched while a Feb 28 target matched
+      // on Jan 28-31. `target.minusMonths(1)` maps every target to exactly one alert day.
       when {
         m.notifyOnDay && target == today -> alerts.add(DueMilestoneAlert(status, MilestoneReminderKind.ON_DAY))
-        m.notifyOneDayBefore && target == today.plusDays(1) ->
+        m.notifyOneDayBefore && target.minusDays(1) == today ->
           alerts.add(DueMilestoneAlert(status, MilestoneReminderKind.ONE_DAY_BEFORE))
-        m.notifyOneWeekBefore && target == today.plusWeeks(1) ->
+        m.notifyOneWeekBefore && target.minusWeeks(1) == today ->
           alerts.add(DueMilestoneAlert(status, MilestoneReminderKind.ONE_WEEK_BEFORE))
-        m.notifyOneMonthBefore && target == today.plusMonths(1) ->
+        m.notifyOneMonthBefore && target.minusMonths(1) == today ->
           alerts.add(DueMilestoneAlert(status, MilestoneReminderKind.ONE_MONTH_BEFORE))
       }
     }
@@ -92,6 +95,8 @@ object MilestoneCalculator {
   }
 
   private fun nextYearlyOccurrence(baseDate: LocalDate, today: LocalDate): LocalDate {
+    // A yearly milestone whose first date is still in the future has not started repeating yet.
+    if (baseDate.isAfter(today)) return baseDate
     var candidate = safeDateInYear(baseDate.month, baseDate.dayOfMonth, today.year)
     if (candidate.isBefore(today)) {
       candidate = safeDateInYear(baseDate.month, baseDate.dayOfMonth, today.year + 1)

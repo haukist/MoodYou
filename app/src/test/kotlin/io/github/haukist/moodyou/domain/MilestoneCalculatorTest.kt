@@ -59,4 +59,75 @@ class MilestoneCalculatorTest {
     assertNull(pastStatus.anniversaryNumber)
     assertTrue(pastStatus.daysUntil < 0)
   }
+
+  private fun monthBeforeOnly(targetDate: String, repeatYearly: Boolean = false) = MilestoneEntity(
+    id = 10L,
+    category = "OTHER",
+    title = "月末イベント",
+    targetDate = targetDate,
+    iconKey = "event",
+    repeatYearly = repeatYearly,
+    notifyOnDay = false,
+    notifyOneDayBefore = false,
+    notifyOneWeekBefore = false,
+    notifyOneMonthBefore = true,
+  )
+
+  private fun monthBeforeAlertDays(milestone: MilestoneEntity, from: LocalDate, to: LocalDate): List<LocalDate> =
+    generateSequence(from) { it.plusDays(1) }
+      .takeWhile { !it.isAfter(to) }
+      .filter { day ->
+        MilestoneCalculator.findDueAlerts(listOf(milestone), day)
+          .any { it.kind == MilestoneReminderKind.ONE_MONTH_BEFORE }
+      }
+      .toList()
+
+  @Test
+  fun oneMonthBefore_firesExactlyOnceForMonthEndTargets() {
+    val start = LocalDate.of(2026, 1, 1)
+    val end = LocalDate.of(2026, 12, 31)
+    val expected = mapOf(
+      "2026-03-29" to LocalDate.of(2026, 2, 28),
+      "2026-03-31" to LocalDate.of(2026, 2, 28),
+      "2026-05-31" to LocalDate.of(2026, 4, 30),
+      "2026-07-31" to LocalDate.of(2026, 6, 30),
+      "2026-10-31" to LocalDate.of(2026, 9, 30),
+      "2026-12-31" to LocalDate.of(2026, 11, 30),
+    )
+    expected.forEach { (target, alertDay) ->
+      assertEquals("target $target", listOf(alertDay), monthBeforeAlertDays(monthBeforeOnly(target), start, end))
+    }
+  }
+
+  @Test
+  fun oneMonthBefore_feb28InCommonYearIsNotRepeatedAcrossLateJanuary() {
+    val days = monthBeforeAlertDays(
+      monthBeforeOnly("2026-02-28"),
+      LocalDate.of(2026, 1, 1),
+      LocalDate.of(2026, 2, 28),
+    )
+    assertEquals(listOf(LocalDate.of(2026, 1, 28)), days)
+  }
+
+  @Test
+  fun evaluate_yearlyMilestoneWithFutureBaseDateDoesNotFireAYearEarly() {
+    val future = MilestoneEntity(
+      id = 11L,
+      category = "RELATIONSHIP",
+      title = "結婚式",
+      targetDate = "2027-08-15",
+      iconKey = "heart",
+      repeatYearly = true,
+      notifyOnDay = true,
+      notifyOneDayBefore = false,
+      notifyOneWeekBefore = false,
+      notifyOneMonthBefore = false,
+    )
+    val today = LocalDate.of(2026, 8, 1)
+    val status = MilestoneCalculator.evaluate(future, today)!!
+    assertEquals(LocalDate.of(2027, 8, 15), status.nextOccurrence)
+    assertNull(status.anniversaryNumber)
+    assertTrue(MilestoneCalculator.findDueAlerts(listOf(future), LocalDate.of(2026, 8, 15)).isEmpty())
+    assertEquals(1, MilestoneCalculator.findDueAlerts(listOf(future), LocalDate.of(2027, 8, 15)).size)
+  }
 }
