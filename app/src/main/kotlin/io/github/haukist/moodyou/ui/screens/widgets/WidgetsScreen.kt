@@ -112,7 +112,7 @@ fun WidgetsScreen(
       item(key = "widget_quick_mood") {
         WidgetShowcaseCard(
           icon = Icons.Rounded.Mood,
-          title = "クイック気分入力 (4×2)",
+          title = "クイック気分入力 (4×1)",
           description = "5段階の気分アイコンを並べて、ホーム画面から素早く気分を記録します。",
           onPinClick = {
             pinAppWidget(context, QuickMoodWidgetReceiver::class.java, "クイック気分入力", onShowMessage)

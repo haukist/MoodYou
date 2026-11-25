@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionStartActivity
@@ -36,6 +37,8 @@ import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+private val COMPACT_PLACEHOLDER_MAX_HEIGHT = 90.dp
 
 internal fun mainActivityIntent(
   context: Context,
@@ -103,6 +106,8 @@ internal fun WidgetLockedPlaceholder(
   title: String,
 ) {
   val launchIntent = mainActivityIntent(context)
+  // Single-row widgets (e.g. a 4×1 quick mood widget) cannot fit the three-line layout.
+  val compact = LocalSize.current.height < COMPACT_PLACEHOLDER_MAX_HEIGHT
   GlanceTheme(
     colors = ColorProviders(
       light = MoodYouLightColorScheme,
@@ -115,10 +120,22 @@ internal fun WidgetLockedPlaceholder(
         .background(GlanceTheme.colors.surface)
         .cornerRadius(24.dp)
         .clickable(actionStartActivity(launchIntent))
-        .padding(14.dp),
+        .padding(if (compact) 8.dp else 14.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+      if (compact) {
+        Text(
+          text = "PINロック有効中・タップしてアプリを開く",
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurfaceVariant,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+          ),
+          maxLines = 2,
+        )
+        return@Column
+      }
       Text(
         text = title,
         style = TextStyle(

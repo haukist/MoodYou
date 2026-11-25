@@ -12,11 +12,13 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
@@ -54,7 +56,19 @@ private data class QuickMoodWidgetData(
   val instantLog: Boolean,
 )
 
+// Full layout (header + labelled faces) needs roughly this much height; below it the header is
+// dropped so the widget fits a single launcher row (4×1).
+private val FULL_LAYOUT_MIN_HEIGHT = 116.dp
+
+// Below this height there is no room for mood names under the faces.
+private val LABELED_LAYOUT_MIN_HEIGHT = 68.dp
+
+private val LABEL_HEIGHT = 15.dp
+
 class QuickMoodWidget : GlanceAppWidget() {
+
+  // Exact sizing so the layout can adapt between the 4×1 and 4×2 footprints.
+  override val sizeMode: SizeMode = SizeMode.Exact
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val app = context.applicationContext as MoodYouApplication
@@ -103,37 +117,51 @@ private fun QuickMoodWidgetContent(
       dark = MoodYouDarkColorScheme,
     ),
   ) {
+    val height = LocalSize.current.height
+    val showHeader = height >= FULL_LAYOUT_MIN_HEIGHT
+    val showLabels = height >= LABELED_LAYOUT_MIN_HEIGHT
+    val outerVerticalPadding = if (showHeader) 10.dp else 4.dp
+    val itemVerticalPadding = if (showHeader) 4.dp else 2.dp
+    val iconSize = if (showHeader) {
+      38.dp
+    } else {
+      val labelSpace = if (showLabels) LABEL_HEIGHT else 0.dp
+      (height - outerVerticalPadding * 2 - itemVerticalPadding * 2 - labelSpace)
+        .coerceIn(24.dp, 40.dp)
+    }
     Column(
       modifier = GlanceModifier
         .fillMaxSize()
         .background(GlanceTheme.colors.surface)
         .cornerRadius(24.dp)
-        .padding(horizontal = 12.dp, vertical = 10.dp),
+        .padding(horizontal = 12.dp, vertical = outerVerticalPadding),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = "今の気分は？",
-          style = TextStyle(
-            color = GlanceTheme.colors.onSurface,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-          ),
-          modifier = GlanceModifier.defaultWeight(),
-        )
-        Text(
-          text = if (data.instantLog) "1タップ記録" else "エディタ起動",
-          style = TextStyle(
-            color = GlanceTheme.colors.primary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-          ),
-        )
+      if (showHeader) {
+        Row(
+          modifier = GlanceModifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "今の気分は？",
+            style = TextStyle(
+              color = GlanceTheme.colors.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+            ),
+            modifier = GlanceModifier.defaultWeight(),
+          )
+          Text(
+            text = if (data.instantLog) "1タップ記録" else "エディタ起動",
+            style = TextStyle(
+              color = GlanceTheme.colors.primary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+            ),
+          )
+        }
+        Spacer(GlanceModifier.height(8.dp))
       }
-      Spacer(GlanceModifier.height(8.dp))
       Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -164,23 +192,25 @@ private fun QuickMoodWidgetContent(
               .defaultWeight()
               .cornerRadius(14.dp)
               .clickable(clickAction)
-              .padding(vertical = 4.dp),
+              .padding(vertical = itemVerticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Image(
               provider = ImageProvider(bitmap),
               contentDescription = mood.name,
-              modifier = GlanceModifier.size(38.dp),
+              modifier = GlanceModifier.size(iconSize),
             )
-            Spacer(GlanceModifier.height(2.dp))
-            Text(
-              text = mood.name,
-              style = TextStyle(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = 10.sp,
-              ),
-              maxLines = 1,
-            )
+            if (showLabels) {
+              Spacer(GlanceModifier.height(2.dp))
+              Text(
+                text = mood.name,
+                style = TextStyle(
+                  color = GlanceTheme.colors.onSurfaceVariant,
+                  fontSize = 10.sp,
+                ),
+                maxLines = 1,
+              )
+            }
           }
         }
       }
