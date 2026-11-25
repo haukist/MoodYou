@@ -24,9 +24,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,7 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.media.VoiceMemoController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
+
+private val NoPlaybackState: StateFlow<String?> = MutableStateFlow(null)
 
 @Composable
 fun VoiceMemoPlayerBar(
@@ -45,22 +49,17 @@ fun VoiceMemoPlayerBar(
   modifier: Modifier = Modifier,
   onRemove: (() -> Unit)? = null,
 ) {
-  var isPlaying by remember(relativePath) {
-    mutableStateOf(controller?.playingPath == relativePath)
-  }
+  val playingPath by (controller?.playingPathState ?: NoPlaybackState).collectAsState()
+  val isPlaying = controller != null && playingPath == relativePath
   var progress by remember(relativePath) { mutableFloatStateOf(0f) }
 
   LaunchedEffect(isPlaying, controller) {
-    if (!isPlaying || controller == null) {
-      progress = 0f
-      return@LaunchedEffect
-    }
-    while (isPlaying && controller.playingPath == relativePath) {
+    progress = 0f
+    if (!isPlaying || controller == null) return@LaunchedEffect
+    while (true) {
       progress = controller.currentProgressFraction()
       delay(80L)
     }
-    isPlaying = controller.playingPath == relativePath
-    if (!isPlaying) progress = 0f
   }
 
   Surface(
@@ -75,13 +74,7 @@ fun VoiceMemoPlayerBar(
     ) {
       FilledTonalIconButton(
         onClick = {
-          if (controller != null) {
-            val started = controller.togglePlayback(relativePath) {
-              isPlaying = false
-              progress = 0f
-            }
-            isPlaying = started
-          }
+          controller?.togglePlayback(relativePath)
         },
         shape = CircleShape,
         modifier = Modifier.size(34.dp),

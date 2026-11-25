@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,8 +40,13 @@ class VoiceMemoController(
 
   private var player: MediaPlayer? = null
   private var playerPrepared: Boolean = false
-  var playingPath: String? = null
-    private set
+  private val _playingPathState = MutableStateFlow<String?>(null)
+
+  /** Relative path of the memo currently playing (or preparing), observable by UI. */
+  val playingPathState: StateFlow<String?> = _playingPathState.asStateFlow()
+
+  val playingPath: String?
+    get() = _playingPathState.value
 
   private class StartedRecording(
     val recorder: MediaRecorder,
@@ -137,15 +145,11 @@ class VoiceMemoController(
   /**
    * Toggles playback of [relativePath]. Returns true when playback was requested (preparation
    * continues asynchronously), false when playback stopped or could not be started.
-   * [onCompleted] is invoked on the main thread when playback ends or fails asynchronously.
+   * Completion and asynchronous failures are reported through [playingPathState].
    */
-  fun togglePlayback(
-    relativePath: String,
-    onCompleted: () -> Unit,
-  ): Boolean {
+  fun togglePlayback(relativePath: String): Boolean {
     if (playingPath == relativePath && player != null) {
       stopPlayback()
-      onCompleted()
       return false
     }
     stopPlayback()
@@ -159,29 +163,20 @@ class VoiceMemoController(
       created.setOnPreparedListener { prepared ->
         if (player === prepared) {
           playerPrepared = true
-          runCatching { prepared.start() }.onFailure {
-            stopPlayback()
-            onCompleted()
-          }
+          runCatching { prepared.start() }.onFailure { stopPlayback() }
         }
       }
       created.setOnCompletionListener { done ->
-        if (player === done) {
-          stopPlayback()
-          onCompleted()
-        }
+        if (player === done) stopPlayback()
       }
       created.setOnErrorListener { failed, what, extra ->
         Log.w(TAG, "Voice memo playback error what=$what extra=$extra")
-        if (player === failed) {
-          stopPlayback()
-          onCompleted()
-        }
+        if (player === failed) stopPlayback()
         true
       }
       player = created
       playerPrepared = false
-      playingPath = relativePath
+      _playingPathState.value = relativePath
       created.prepareAsync()
       true
     } catch (e: Exception) {
@@ -208,9 +203,15 @@ class VoiceMemoController(
     val mp = player
     player = null
     playerPrepared = false
-    playingPath = null
+    _playingPathState.value = null
     // release() is valid in every MediaPlayer state (including Preparing) and stops playback.
     mp?.let { runCatching { it.release() } }
+  }
+
+  /** Stops playback only when the currently playing memo is one of [relativePaths]. */
+  fun stopPlaybackIfPlaying(relativePaths: Collection<String>) {
+    val current = playingPath ?: return
+    if (current in relativePaths) stopPlayback()
   }
 
   fun releaseAll() {

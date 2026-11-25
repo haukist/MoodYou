@@ -60,6 +60,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -80,6 +81,7 @@ import io.github.haukist.moodyou.ui.screens.editor.EditorExternalControl
 import io.github.haukist.moodyou.ui.screens.more.DaylioImportScreen
 import io.github.haukist.moodyou.ui.screens.widgets.WidgetsScreen
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -332,6 +334,16 @@ fun MoodYouApp(
       snackbarHostState.showSnackbar("設定の破損を検出し初期化しました。PINや自動バックアップ設定をご確認ください。")
       viewModel.acknowledgeCorruptionRecovery()
     }
+  }
+
+  // Stop voice memo playback when the visible screen (route entry or main tab) changes or the app
+  // locks. drop(1) skips the initial emission so configuration changes do not interrupt playback.
+  LaunchedEffect(viewModel) {
+    snapshotFlow {
+      Triple(backStackState.entries.lastOrNull()?.id, currentTab, lockState == AppLockState.UNLOCKED)
+    }
+      .drop(1)
+      .collect { viewModel.voiceMemoController.stopPlayback() }
   }
 
   val lifecycleOwner = LocalLifecycleOwner.current

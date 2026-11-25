@@ -67,11 +67,7 @@ object MediaStorageHelper {
         sampleSize *= 2
       }
 
-      val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-      val decoded = resolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, decodeOpts)
-      } ?: return@withContext null
-
+      // Read EXIF before decoding so no decoded bitmap is held across this extra stream open.
       val orientation = resolver.openInputStream(uri)?.use { input ->
         runCatching {
           ExifInterface(input).getAttributeInt(
@@ -81,23 +77,43 @@ object MediaStorageHelper {
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
       } ?: ExifInterface.ORIENTATION_NORMAL
 
-      val rotated = applyExifOrientation(decoded, orientation)
-      if (rotated !== decoded) decoded.recycle()
+      val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+      val decoded = resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, decodeOpts)
+      } ?: return@withContext null
 
-      val finalBitmap = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
-      if (finalBitmap !== rotated) rotated.recycle()
+      // Track every intermediate bitmap so native pixel memory is released even when a transform,
+      // compression, or file write throws midway.
+      val intermediates = mutableListOf(decoded)
+      var outFile: File? = null
+      var saved = false
+      try {
+        val rotated = applyExifOrientation(decoded, orientation)
+        if (rotated !== decoded) intermediates += rotated
+        val finalBitmap = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
+        if (finalBitmap !== rotated) intermediates += finalBitmap
 
-      val dir = File(context.filesDir, PHOTOS_DIR).apply { mkdirs() }
-      val filename = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
-      val outFile = File(dir, filename)
-      FileOutputStream(outFile).use { fos ->
-        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+        val dir = File(context.filesDir, PHOTOS_DIR).apply { mkdirs() }
+        val filename = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+        val target = File(dir, filename)
+        outFile = target
+        val compressed = FileOutputStream(target).use { fos ->
+          finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+        }
+        if (!compressed || target.length() <= 0L) {
+          Log.w(TAG, "JPEG compression failed for imported photo")
+          return@withContext null
+        }
+        saved = true
+        ImportedPhoto(
+          relativePath = "$PHOTOS_DIR/$filename",
+          width = finalBitmap.width,
+          height = finalBitmap.height,
+        )
+      } finally {
+        intermediates.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+        if (!saved) outFile?.delete()
       }
-      val w = finalBitmap.width
-      val h = finalBitmap.height
-      finalBitmap.recycle()
-
-      ImportedPhoto(relativePath = "$PHOTOS_DIR/$filename", width = w, height = h)
     }.getOrNull()
   }
 

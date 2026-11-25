@@ -411,6 +411,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   fun deleteDraftMediaPaths(paths: Collection<String>) {
     val snapshot = paths.toList()
     if (snapshot.isEmpty()) return
+    voiceMemoController.stopPlaybackIfPlaying(snapshot)
     viewModelScope.launch(Dispatchers.IO) {
       snapshot.forEach { path ->
         runCatching { MediaStorageHelper.deleteRelativeFile(app, path) }
@@ -444,6 +445,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   fun deleteEntry(entryId: Long) {
     viewModelScope.launch {
+      val memoPaths = runCatching {
+        app.database.entryDao().getEntryWithDetails(entryId)?.voiceMemos?.map { it.relativePath }
+      }.getOrNull().orEmpty()
+      voiceMemoController.stopPlaybackIfPlaying(memoPaths)
       repository.deleteEntry(entryId)
       MoodYouWidgetUpdater.refreshAll(app)
     }
@@ -866,6 +871,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   /** Locks when backgrounded unless a fresh pause from an approved external flow is active. */
   fun onAppBackgrounded(isChangingConfigurations: Boolean = false) {
+    if (!isChangingConfigurations) {
+      // Never keep playing private voice memos behind the lock screen or while backgrounded.
+      voiceMemoController.stopPlayback()
+    }
     appLockLifecycle.onAppBackgrounded(isChangingConfigurations)
   }
 

@@ -74,8 +74,30 @@ object PdfExporter {
     zoneId: ZoneId = ZoneId.systemDefault(),
   ): Int {
     val filtered = filterEntriesForOptions(allEntries, options)
+    // PdfDocument owns native page buffers; always close it (and the stream) even if rendering fails.
+    outputStream.use { out ->
+      val doc = PdfDocument()
+      try {
+        renderReport(doc, filtered, moods, scales, paletteHexArgb, filesDir, options, zoneId)
+        doc.writeTo(out)
+      } finally {
+        doc.close()
+      }
+    }
+    return filtered.size
+  }
+
+  private fun renderReport(
+    doc: PdfDocument,
+    filtered: List<EntryWithDetails>,
+    moods: List<MoodEntity>,
+    scales: List<ScaleEntity>,
+    paletteHexArgb: Map<Int, Int>,
+    filesDir: File?,
+    options: PdfExportOptions,
+    zoneId: ZoneId,
+  ) {
     val scalesById = scales.associateBy { it.id }
-    val doc = PdfDocument()
 
     val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.rgb(18, 32, 26)
@@ -337,8 +359,11 @@ object PdfExporter {
             val bitmap = photoFile?.let { decodeDownsampledBitmap(it, 200) }
             if (bitmap != null) {
               val x = MARGIN_X + 22f + drawnInRow * (thumbSize + gap)
-              drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
-              bitmap.recycle()
+              try {
+                drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
+              } finally {
+                bitmap.recycle()
+              }
               drawnInRow++
               if (drawnInRow >= perRow) {
                 cursorY += thumbSize + gap
@@ -358,9 +383,6 @@ object PdfExporter {
     }
 
     finishPage()
-    outputStream.use { doc.writeTo(it) }
-    doc.close()
-    return filtered.size
   }
 
   fun writeTempPdfForShare(

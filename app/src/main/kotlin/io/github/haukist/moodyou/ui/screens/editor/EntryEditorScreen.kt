@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -110,6 +111,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
@@ -447,6 +450,17 @@ fun EntryEditorScreen(
   ) { granted ->
     if (granted) {
       beginRecording()
+    }
+  }
+
+  // Leaving the app (not a configuration change) finalizes an in-progress recording so the memo is
+  // kept, and stops playback; background mic capture would otherwise record silence behind the lock.
+  val hostActivity = LocalActivity.current
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    if (hostActivity?.isChangingConfigurations != true) {
+      recordingStartJob?.cancel()
+      finishActiveRecording()
+      voiceMemoController?.stopPlayback()
     }
   }
 
