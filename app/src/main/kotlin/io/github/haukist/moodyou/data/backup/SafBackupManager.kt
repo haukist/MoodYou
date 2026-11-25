@@ -17,12 +17,20 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/**
+ * Outcome of one SAF auto-backup attempt.
+ *
+ * @property retryable true only for failures that may succeed on a near-term retry (I/O hiccups).
+ *   Configuration/permission problems (missing folder, revoked grant, unrecoverable passphrase) are
+ *   permanent until the user acts, so background workers must not spin on them.
+ */
 data class SafBackupResult(
   val success: Boolean,
   val fileName: String? = null,
   val entryCount: Int = 0,
   val encrypted: Boolean = false,
   val message: String,
+  val retryable: Boolean = false,
 )
 
 private data class CreatedSafBackup(
@@ -94,8 +102,15 @@ object SafBackupManager {
       }
     } catch (e: CancellationException) {
       throw e
+    } catch (e: SecurityException) {
+      // Persisted SAF grant revoked or provider refused access: retrying cannot fix this.
+      recordFailure(deps.preferencesRepository, "自動バックアップ失敗: フォルダへのアクセスが拒否されました")
     } catch (e: Exception) {
-      recordFailure(deps.preferencesRepository, "自動バックアップ失敗: ${e.message ?: "不明なエラー"}")
+      recordFailure(
+        deps.preferencesRepository,
+        "自動バックアップ失敗: ${e.message ?: "不明なエラー"}",
+        retryable = true,
+      )
     }
   }
 
@@ -231,9 +246,10 @@ object SafBackupManager {
   private suspend fun recordFailure(
     preferencesRepository: UserPreferencesRepository,
     message: String,
+    retryable: Boolean = false,
   ): SafBackupResult {
     preferencesRepository.recordAutoBackupResult(System.currentTimeMillis(), message, success = false)
-    return SafBackupResult(false, message = message)
+    return SafBackupResult(false, message = message, retryable = retryable)
   }
 
   private fun isStaleTempFile(file: DocumentFile, name: String, now: Long): Boolean {

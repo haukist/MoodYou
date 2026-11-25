@@ -1,6 +1,7 @@
 package io.github.haukist.moodyou.worker
 
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import io.github.haukist.moodyou.MoodYouApplication
@@ -10,7 +11,21 @@ import io.github.haukist.moodyou.domain.MilestoneCalculator
 import io.github.haukist.moodyou.domain.MilestoneReminderKind
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import kotlinx.coroutines.flow.first
-import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+/** Local-time delivery window for the once-a-day insights notification. */
+internal object DailyInsightsWindow {
+  val START: LocalTime = LocalTime.of(8, 0)
+  val END_EXCLUSIVE: LocalTime = LocalTime.of(21, 0)
+
+  /** True when [now] is inside the daytime window and today's insights were not yet delivered. */
+  fun shouldDeliver(now: LocalDateTime, lastDeliveredDate: String?): Boolean {
+    val time = now.toLocalTime()
+    if (time.isBefore(START) || !time.isBefore(END_EXCLUSIVE)) return false
+    return lastDeliveredDate != LogicalDateHelper.toDateString(now.toLocalDate())
+  }
+}
 
 class DailyInsightsNotificationWorker(
   appContext: Context,
@@ -20,10 +35,18 @@ class DailyInsightsNotificationWorker(
   override suspend fun doWork(): Result {
     val app = applicationContext as MoodYouApplication
     val prefs = app.preferencesRepository.getCurrent()
-    val today = LocalDate.now()
+    val now = LocalDateTime.now()
+    val today = now.toLocalDate()
     val todayStr = LogicalDateHelper.toDateString(today)
 
-    if (prefs.lastDailyInsightNotificationDate == todayStr) {
+    if (!DailyInsightsWindow.shouldDeliver(now, prefs.lastDailyInsightNotificationDate)) {
+      return Result.success()
+    }
+    // Without notification permission (Android 13+) or with notifications disabled, nothing can be
+    // shown; do not mark today as delivered so a later run can still notify once access is granted.
+    if (!NotificationHelper.hasNotificationPermission(applicationContext) ||
+      !NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()
+    ) {
       return Result.success()
     }
 
