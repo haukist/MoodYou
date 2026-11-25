@@ -40,4 +40,32 @@ class ReminderSchedulerTest {
       ReminderScheduler.computeNextTriggerMillis(reminder.copy(daysMask = 0), now)
     )
   }
+
+  @Test
+  fun rescheduleAfterSlightlyEarlyDelivery_doesNotFireTheSameOccurrenceTwice() {
+    val zone = ZoneId.of("Asia/Tokyo")
+    val everyDay = 0b1111111
+    val reminder = ReminderEntity(
+      id = 2L,
+      hour = 21,
+      minute = 0,
+      daysMask = everyDay,
+      message = "毎日",
+      isEnabled = true,
+    )
+    // Alarm delivered 10 ms before its nominal 21:00 trigger.
+    val firedAt = ZonedDateTime.of(2026, 11, 23, 20, 59, 59, 990_000_000, zone)
+
+    // Without a buffer the same 21:00 occurrence would be scheduled again (double fire).
+    val naive = Instant.ofEpochMilli(ReminderScheduler.computeNextTriggerMillis(reminder, firedAt)!!).atZone(zone)
+    assertEquals(23, naive.dayOfMonth)
+
+    val buffered = Instant.ofEpochMilli(
+      ReminderScheduler.computeNextTriggerMillis(
+        reminder,
+        firedAt.plus(ReminderScheduler.RESCHEDULE_AFTER_FIRE_BUFFER),
+      )!!,
+    ).atZone(zone)
+    assertEquals(ZonedDateTime.of(2026, 11, 24, 21, 0, 0, 0, zone), buffered)
+  }
 }
