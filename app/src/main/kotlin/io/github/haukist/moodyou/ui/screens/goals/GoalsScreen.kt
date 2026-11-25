@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -135,6 +137,9 @@ fun GoalsScreen(
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
+    // Only the status bar is inset here; the bottom is handled by bottomContentPadding from the
+    // tab host, so the content padding below replaces the former statusBarsPadding().
+    contentWindowInsets = WindowInsets.statusBars,
     floatingActionButton = {
       ExtendedFloatingActionButton(
         onClick = { showCreateDialog = true },
@@ -145,11 +150,11 @@ fun GoalsScreen(
           .springPressScale(),
       )
     },
-  ) { _ ->
+  ) { innerPadding ->
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .statusBarsPadding(),
+        .padding(innerPadding),
     ) {
       Text(
         text = "目標・習慣",

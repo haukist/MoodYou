@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 10-11 (API 29-30) 用 Auto Backup ルール -->
+<!--
+  <include> を指定すると、列挙したパスのみがバックアップ対象になる（許可リスト方式）。
+  端末固有設定 (datastore/moodyou_device_prefs.preferences_pb)、写真 (photos/)、
+  音声メモ (voice_memos/)、作業領域 (backup_work/)、WorkManager DB は含めていないため
+  自動的に除外される。<include> 外への <exclude> は無効かつ Lint エラーになるため記述しない。
+-->
 <full-backup-content>
     <include domain="database" path="moodyou.db" requireFlags="clientSideEncryption" />
     <include domain="file" path="datastore/moodyou_prefs.preferences_pb" requireFlags="clientSideEncryption" />
-    <exclude domain="file" path="datastore/moodyou_device_prefs.preferences_pb" />
-    <exclude domain="file" path="photos/" />
-    <exclude domain="file" path="voice_memos/" />
-    <exclude domain="file" path="backup_work/" />
 </full-backup-content>

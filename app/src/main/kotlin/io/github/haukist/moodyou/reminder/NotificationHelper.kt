@@ -1,6 +1,7 @@
 package io.github.haukist.moodyou.reminder
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -28,6 +30,7 @@ import io.github.haukist.moodyou.widget.WidgetBitmapRenderer
 import kotlin.math.roundToInt
 
 object NotificationHelper {
+  private const val TAG = "NotificationHelper"
   const val CHANNEL_ID = "moodyou_reminders"
   const val CHANNEL_MILESTONES = "moodyou_milestones"
   const val CHANNEL_MEMORIES = "moodyou_memories"
@@ -124,6 +127,24 @@ object NotificationHelper {
       context,
       Manifest.permission.POST_NOTIFICATIONS,
     ) == PackageManager.PERMISSION_GRANTED
+  }
+
+  /**
+   * Posts [notification] only when POST_NOTIFICATIONS is granted, re-checked immediately before
+   * `notify()` because the user can revoke it at any time (e.g. while a worker is running).
+   */
+  private fun notifyIfPermitted(context: Context, id: Int, notification: Notification) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      return
+    }
+    try {
+      NotificationManagerCompat.from(context).notify(id, notification)
+    } catch (e: SecurityException) {
+      Log.w(TAG, "Notification permission revoked before notify($id)", e)
+    }
   }
 
   internal fun selectFiveTierMoods(activeMoods: List<MoodEntity>): List<MoodEntity> =
@@ -248,7 +269,7 @@ object NotificationHelper {
         .setCustomBigContentView(expandedViews)
     }
 
-    NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+    notifyIfPermitted(context, notificationId, builder.build())
   }
 
   fun showMilestoneNotification(
@@ -281,7 +302,7 @@ object NotificationHelper {
       .setContentIntent(pendingIntent)
       .build()
 
-    NotificationManagerCompat.from(context).notify((30_000L + milestoneId).toInt(), notification)
+    notifyIfPermitted(context, (30_000L + milestoneId).toInt(), notification)
   }
 
   fun showMemoriesNotification(context: Context, count: Int) {
@@ -309,6 +330,6 @@ object NotificationHelper {
       .setContentIntent(pendingIntent)
       .build()
 
-    NotificationManagerCompat.from(context).notify(40_001, notification)
+    notifyIfPermitted(context, 40_001, notification)
   }
 }
