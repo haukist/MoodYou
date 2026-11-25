@@ -1,7 +1,17 @@
 package io.github.haukist.moodyou.data.importer
 
 import androidx.room.withTransaction
+import io.github.haukist.moodyou.data.backup.ArchiveLimitExceededException
+import io.github.haukist.moodyou.data.backup.ArchiveLimits
+import io.github.haukist.moodyou.data.backup.BoundedArchiveIo
+import io.github.haukist.moodyou.data.backup.BoundedZipReader
+import io.github.haukist.moodyou.data.backup.CopyBound
+import io.github.haukist.moodyou.data.backup.LimitKind
+import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
+import io.github.haukist.moodyou.data.local.dao.ActivityDao
+import io.github.haukist.moodyou.data.local.dao.EntryDao
+import io.github.haukist.moodyou.data.local.dao.MoodDao
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
 import io.github.haukist.moodyou.data.local.entity.EntryActivityCrossRef
@@ -11,11 +21,18 @@ import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
+import java.io.Closeable
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -25,7 +42,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
-import java.util.zip.ZipInputStream
+import java.util.concurrent.atomic.AtomicReference
+import java.util.logging.Level
+import java.util.logging.Logger
 
 enum class DaylioImportFormat(val displayName: String) {
   CSV("Daylio CSV"),
@@ -46,10 +65,22 @@ data class ParsedDaylioEntry(
   val noteTitle: String,
   val noteText: String,
   val isFavorite: Boolean,
-  val attachedPhotoBytes: List<ByteArray> = emptyList(),
+  val attachedPhotoFiles: List<File> = emptyList(),
 )
 
-data class DaylioImportPreview(
+data class DaylioExistingData(
+  val entries: List<EntryWithDetails>,
+  val moods: List<MoodEntity>,
+  val activities: List<ActivityEntity>,
+)
+
+internal data class DaylioPreviewConfig(
+  val stagingRoot: File? = null,
+  val zoneId: ZoneId = ZoneId.systemDefault(),
+  val limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+)
+
+class DaylioImportPreview(
   val format: DaylioImportFormat,
   val totalParsedEntries: Int,
   val newEntriesCount: Int,
@@ -60,7 +91,64 @@ data class DaylioImportPreview(
   val warnings: List<String>,
   internal val entriesToImport: List<ParsedDaylioEntry>,
   internal val missingMoodSpecs: List<ParsedDaylioMoodSpec>,
-)
+  internal val stagingDir: File? = null,
+) : Closeable {
+  private enum class PreviewState {
+    IDLE,
+    RUNNING,
+    CLOSE_PENDING,
+    CONSUMED,
+    CLOSED,
+  }
+
+  private val state = AtomicReference(PreviewState.IDLE)
+
+  /** Atomically claims execution rights so concurrent or duplicate imports fail with state-specific errors. */
+  internal fun beginImportOrThrow() {
+    while (true) {
+      when (state.get()) {
+        PreviewState.IDLE -> {
+          if (state.compareAndSet(PreviewState.IDLE, PreviewState.RUNNING)) return
+        }
+        PreviewState.RUNNING -> throw IllegalStateException("現在インポートを実行中です。")
+        PreviewState.CONSUMED -> throw IllegalStateException("このインポートプレビューは既に取り込み済みです。")
+        PreviewState.CLOSE_PENDING, PreviewState.CLOSED ->
+          throw IllegalStateException("インポートプレビューは既に破棄されています。再度ファイルを選択してください。")
+      }
+    }
+  }
+
+  /** Releases execution lock; deletes staging on commit or deferred close, keeps it on retryable failure. */
+  internal fun finishImport(committed: Boolean) {
+    if (state.compareAndSet(PreviewState.RUNNING, if (committed) PreviewState.CONSUMED else PreviewState.IDLE)) {
+      if (committed) stagingDir?.deleteRecursively()
+      return
+    }
+    if (state.compareAndSet(PreviewState.CLOSE_PENDING, PreviewState.CLOSED)) {
+      stagingDir?.deleteRecursively()
+    }
+  }
+
+  /** Removes staged photo files immediately if idle/consumed, or defers deletion until running import finishes. */
+  fun cleanupStaging() {
+    while (true) {
+      when (val current = state.get()) {
+        PreviewState.IDLE, PreviewState.CONSUMED -> {
+          if (state.compareAndSet(current, PreviewState.CLOSED)) {
+            stagingDir?.deleteRecursively()
+            return
+          }
+        }
+        PreviewState.RUNNING -> {
+          if (state.compareAndSet(PreviewState.RUNNING, PreviewState.CLOSE_PENDING)) return
+        }
+        PreviewState.CLOSE_PENDING, PreviewState.CLOSED -> return
+      }
+    }
+  }
+
+  override fun close() = cleanupStaging()
+}
 
 data class DaylioImportResult(
   val importedEntries: Int,
@@ -68,6 +156,7 @@ data class DaylioImportResult(
   val createdMoods: Int,
   val createdActivities: Int,
   val importedPhotos: Int,
+  val missingPhotos: Int = 0,
 )
 
 @Serializable
@@ -130,6 +219,61 @@ internal data class RawDaylioAsset(
 )
 
 object DaylioImporter {
+  private class ArchiveDecodeContext(
+    val stagingDir: File,
+    val config: DaylioPreviewConfig,
+    val warnings: MutableList<String>,
+    val isCancelled: () -> Boolean,
+  )
+
+  private data class ParsedDaylioBatch(
+    val format: DaylioImportFormat,
+    val entries: List<ParsedDaylioEntry>,
+    val warnings: List<String>,
+    val stagingDir: File?,
+  )
+
+  private data class MoodLookup(
+    val byName: MutableMap<String, MoodEntity>,
+    val all: MutableList<MoodEntity>,
+    val created: Int,
+  )
+
+  private data class ActivityLookup(
+    val byName: MutableMap<String, ActivityEntity>,
+    val created: Int,
+  )
+
+  private class MergeImportState(
+    val entryDao: EntryDao,
+    val now: Long,
+    val moodLookup: MoodLookup,
+    val activityLookup: ActivityLookup,
+    var importedEntries: Int = 0,
+    var importedPhotos: Int = 0,
+  )
+
+  private data class CopiedPhotoDraft(
+    val destFile: File,
+    val relativePath: String,
+    val sortOrder: Int,
+  )
+
+  private class MergeTransactionOutcome(
+    val state: MergeImportState,
+    val unusedPhotoFiles: List<File>,
+  )
+
+  private class PreparedPhotoCopies(
+    val byEntryIndex: Map<Int, List<CopiedPhotoDraft>>,
+    val copiedFiles: List<File>,
+    val missingCount: Int,
+  )
+
+  private const val DAYLIO_STAGING_PREFIX = "daylio_import_"
+  private const val HEADER_SNIFF_BYTES = 1024
+  private val logger = Logger.getLogger("DaylioImporter")
+
   private val json = Json {
     ignoreUnknownKeys = true
     isLenient = true
@@ -138,27 +282,148 @@ object DaylioImporter {
   private val time24Formatter = DateTimeFormatter.ofPattern("H:mm", Locale.US)
   private val time12Formatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
-  fun previewImport(
-    rawBytes: ByteArray,
-    existingEntries: List<EntryWithDetails>,
-    existingMoods: List<MoodEntity>,
-    existingActivities: List<ActivityEntity>,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-  ): DaylioImportPreview {
-    val warnings = mutableListOf<String>()
-    val (format, parsed) = when {
-      looksLikeZip(rawBytes) -> DaylioImportFormat.DAYLIO_BACKUP to parseDaylioArchive(rawBytes, zoneId, warnings)
-      looksLikeJsonOrBase64Daylio(rawBytes) ->
-        DaylioImportFormat.DAYLIO_BACKUP to parseDaylioJsonPayload(rawBytes, emptyMap(), zoneId, warnings)
-      else -> DaylioImportFormat.CSV to parseCsv(rawBytes.toString(Charsets.UTF_8), zoneId, warnings)
+  /** Removes crashed/orphaned Daylio staging directories in [cacheDir] modified strictly before [olderThanMillis]. */
+  fun cleanupStaleStagingDirs(cacheDir: File, olderThanMillis: Long = Long.MAX_VALUE) {
+    if (!cacheDir.isDirectory) return
+    runCatching {
+      cacheDir.listFiles { f -> f.isDirectory && f.name.startsWith(DAYLIO_STAGING_PREFIX) }
+        ?.forEach { dir ->
+          if (dir.lastModified() < olderThanMillis) {
+            dir.deleteRecursively()
+          }
+        }
+    }.onFailure { err ->
+      logger.log(Level.WARNING, "Failed to clean stale Daylio staging directory", err)
     }
+  }
 
-    val existingSignatures = existingEntries.map { entrySignature(it, zoneId) }.toSet()
+  internal suspend fun previewImportFromStream(
+    inputStream: InputStream,
+    existing: DaylioExistingData,
+    config: DaylioPreviewConfig = DaylioPreviewConfig(),
+  ): DaylioImportPreview = withContext(Dispatchers.IO) {
+    val cancelled = BoundedArchiveIo.cancellationProbe()
+    previewFromStreamBounded(inputStream, existing, config, cancelled)
+  }
+
+  internal fun previewImport(
+    rawBytes: ByteArray,
+    existing: DaylioExistingData,
+    config: DaylioPreviewConfig = DaylioPreviewConfig(),
+  ): DaylioImportPreview {
+    if (rawBytes.size.toLong() > config.limits.maxArchiveBytes) {
+      throw BoundedArchiveIo.limitExceeded("Daylioインポートファイル", config.limits.maxArchiveBytes)
+    }
+    return previewFromStreamBounded(ByteArrayInputStream(rawBytes), existing, config) { false }
+  }
+
+  private fun previewFromStreamBounded(
+    inputStream: InputStream,
+    existing: DaylioExistingData,
+    config: DaylioPreviewConfig,
+    isCancelled: () -> Boolean,
+  ): DaylioImportPreview {
+    val root = BoundedArchiveIo.resolveTempDir(config.stagingRoot)
+    val stagingDir = File(root, "$DAYLIO_STAGING_PREFIX${UUID.randomUUID()}")
+    check(stagingDir.mkdirs() || stagingDir.isDirectory) {
+      "Daylioインポート作業ディレクトリを作成できませんでした。"
+    }
+    val spooled = File(stagingDir, "source.tmp")
+    var keepStaging = false
+    return try {
+      BoundedArchiveIo.copyToFileBounded(
+        input = inputStream,
+        dest = spooled,
+        bound = CopyBound(config.limits.maxArchiveBytes, config.limits.maxArchiveBytes, "Daylioインポートファイル"),
+        isCancelled = isCancelled,
+      )
+      val warnings = mutableListOf<String>()
+      val decodeCtx = ArchiveDecodeContext(stagingDir, config, warnings, isCancelled)
+      val (format, parsed) = decodeSpooledSource(spooled, decodeCtx)
+      val preview = buildImportPreview(
+        batch = ParsedDaylioBatch(format, parsed, warnings, stagingDir),
+        existing = existing,
+        zoneId = config.zoneId,
+      )
+      if (preview.photoCount > 0) {
+        runCatching {
+          pruneUnreferencedStagedPhotos(stagingDir, preview.entriesToImport)
+        }.onFailure { err ->
+          logger.log(Level.WARNING, "Failed to prune unused staged Daylio photos", err)
+        }
+      }
+      keepStaging = preview.photoCount > 0
+      preview
+    } finally {
+      spooled.delete()
+      if (!keepStaging) {
+        stagingDir.deleteRecursively()
+      }
+    }
+  }
+
+  private fun pruneUnreferencedStagedPhotos(
+    stagingDir: File,
+    entriesToImport: List<ParsedDaylioEntry>,
+  ) {
+    val photosDir = File(stagingDir, "photos")
+    if (!photosDir.isDirectory) return
+    val referenced = entriesToImport
+      .flatMap { it.attachedPhotoFiles }
+      .mapTo(HashSet()) { it.canonicalFile }
+    photosDir.listFiles()?.forEach { file ->
+      if (file.canonicalFile !in referenced) {
+        file.delete()
+      }
+    }
+  }
+
+  private fun decodeSpooledSource(
+    spooled: File,
+    ctx: ArchiveDecodeContext,
+  ): Pair<DaylioImportFormat, List<ParsedDaylioEntry>> {
+    val head = BoundedArchiveIo.readPrefix(spooled, HEADER_SNIFF_BYTES)
+    return try {
+      when {
+        BoundedArchiveIo.isZipHeader(head) -> {
+          val entries = FileInputStream(spooled).use { stream ->
+            parseDaylioArchive(stream, ctx)
+          }
+          DaylioImportFormat.DAYLIO_BACKUP to entries
+        }
+        looksLikeJsonOrBase64Daylio(head) -> {
+          val bytes = FileInputStream(spooled).use {
+            BoundedArchiveIo.readBoundedBytes(it, ctx.config.limits.maxJsonBytes, "Daylioバックアップ", ctx.isCancelled)
+          }
+          DaylioImportFormat.DAYLIO_BACKUP to parseDaylioJsonPayload(bytes, emptyMap(), ctx.config.zoneId, ctx.warnings)
+        }
+        else -> {
+          val bytes = FileInputStream(spooled).use {
+            BoundedArchiveIo.readBoundedBytes(it, ctx.config.limits.maxJsonBytes, "Daylio CSV", ctx.isCancelled)
+          }
+          DaylioImportFormat.CSV to parseCsv(bytes.toString(Charsets.UTF_8), ctx.config.zoneId, ctx.warnings)
+        }
+      }
+    } catch (oom: OutOfMemoryError) {
+      throw ArchiveLimitExceededException(
+        "Daylioインポートファイルの解析に必要なメモリが不足しました。",
+        LimitKind.OUT_OF_MEMORY,
+        oom,
+      )
+    }
+  }
+
+  private fun buildImportPreview(
+    batch: ParsedDaylioBatch,
+    existing: DaylioExistingData,
+    zoneId: ZoneId,
+  ): DaylioImportPreview {
+    val existingSignatures = existing.entries.map { entrySignature(it, zoneId) }.toSet()
     val newEntries = mutableListOf<ParsedDaylioEntry>()
     var duplicateCount = 0
     val seenBatchSignatures = HashSet<String>()
 
-    for (item in parsed) {
+    for (item in batch.entries) {
       val sig = parsedSignature(item, zoneId)
       if (sig in existingSignatures || sig in seenBatchSignatures) {
         duplicateCount++
@@ -168,17 +433,17 @@ object DaylioImporter {
       }
     }
 
-    val existingMoodByName = existingMoods.associateBy { it.name.trim().lowercase(Locale.ROOT) }
+    val existingMoodByName = existing.moods.associateBy { it.name.trim().lowercase(Locale.ROOT) }
     val missingMoods = linkedMapOf<String, ParsedDaylioMoodSpec>()
     for (item in newEntries) {
       val norm = item.moodName.trim().lowercase(Locale.ROOT)
-      val matchedDefault = findDefaultMoodByTierOrName(existingMoods, item.moodName, item.moodYouGroupId)
+      val matchedDefault = findDefaultMoodByTierOrName(existing.moods, item.moodName, item.moodYouGroupId)
       if (existingMoodByName[norm] == null && matchedDefault == null && norm.isNotBlank()) {
         missingMoods.putIfAbsent(norm, ParsedDaylioMoodSpec(item.moodName.trim(), item.moodYouGroupId))
       }
     }
 
-    val existingActivityNames = existingActivities.map { it.name.trim().lowercase(Locale.ROOT) }.toSet()
+    val existingActivityNames = existing.activities.map { it.name.trim().lowercase(Locale.ROOT) }.toSet()
     val missingActivities = newEntries
       .flatMap { it.activityNames }
       .map { it.trim() }
@@ -186,17 +451,19 @@ object DaylioImporter {
       .distinctBy { it.lowercase(Locale.ROOT) }
       .filter { it.lowercase(Locale.ROOT) !in existingActivityNames }
 
+    val totalPhotos = newEntries.sumOf { it.attachedPhotoFiles.size }
     return DaylioImportPreview(
-      format = format,
-      totalParsedEntries = parsed.size,
+      format = batch.format,
+      totalParsedEntries = batch.entries.size,
       newEntriesCount = newEntries.size,
       duplicateSkippedCount = duplicateCount,
       newMoodNames = missingMoods.values.map { it.name },
       newActivityNames = missingActivities,
-      photoCount = newEntries.sumOf { it.attachedPhotoBytes.size },
-      warnings = warnings.distinct(),
+      photoCount = totalPhotos,
+      warnings = batch.warnings.distinct(),
       entriesToImport = newEntries,
       missingMoodSpecs = missingMoods.values.toList(),
+      stagingDir = if (totalPhotos > 0) batch.stagingDir else null,
     )
   }
 
@@ -205,149 +472,248 @@ object DaylioImporter {
     database: MoodYouDatabase,
     filesDir: File?,
   ): DaylioImportResult = withContext(Dispatchers.IO) {
-    if (preview.entriesToImport.isEmpty()) {
-      return@withContext DaylioImportResult(
-        importedEntries = 0,
-        skippedDuplicates = preview.duplicateSkippedCount,
-        createdMoods = 0,
-        createdActivities = 0,
-        importedPhotos = 0,
-      )
-    }
-
-    var createdMoods = 0
-    var createdActivities = 0
-    var importedPhotos = 0
-    var importedEntries = 0
-
-    database.withTransaction {
-      val moodDao = database.moodDao()
-      val activityDao = database.activityDao()
-      val entryDao = database.entryDao()
-
-      val moodMap = moodDao.getAllMoods().associateBy { it.name.trim().lowercase(Locale.ROOT) }.toMutableMap()
-      val allMoods = moodDao.getAllMoods().toMutableList()
-      var nextMoodSort = (allMoods.maxOfOrNull { it.sortOrder } ?: 0) + 1
-
-      for (spec in preview.missingMoodSpecs) {
-        val key = spec.name.trim().lowercase(Locale.ROOT)
-        if (key !in moodMap) {
-          val id = moodDao.insertMood(
-            MoodEntity(
-              groupId = spec.moodYouGroupId.coerceIn(1, 5),
-              name = spec.name.trim(),
-              iconKey = "mood_${spec.moodYouGroupId.coerceIn(1, 5)}",
-              sortOrder = nextMoodSort++,
-              isArchived = false,
-              isDefault = false,
-            )
-          )
-          val inserted = MoodEntity(
-            id = id,
-            groupId = spec.moodYouGroupId.coerceIn(1, 5),
-            name = spec.name.trim(),
-            iconKey = "mood_${spec.moodYouGroupId.coerceIn(1, 5)}",
-            sortOrder = nextMoodSort - 1,
-          )
-          moodMap[key] = inserted
-          allMoods.add(inserted)
-          createdMoods++
-        }
-      }
-
-      val groups = activityDao.getAllGroups()
-      val defaultGroupId = groups.firstOrNull { !it.isArchived }?.id
-        ?: activityDao.insertGroup(ActivityGroupEntity(name = "インポート", sortOrder = 99))
-
-      val activityMap = activityDao.getAllActivities()
-        .associateBy { it.name.trim().lowercase(Locale.ROOT) }
-        .toMutableMap()
-      var nextActSort = (activityDao.getAllActivities().maxOfOrNull { it.sortOrder } ?: 0) + 1
-
-      for (actName in preview.newActivityNames) {
-        val key = actName.trim().lowercase(Locale.ROOT)
-        if (key !in activityMap) {
-          val newId = activityDao.insertActivity(
-            ActivityEntity(
-              groupId = defaultGroupId,
-              name = actName.trim(),
-              iconKey = "star",
-              sortOrder = nextActSort++,
-            )
-          )
-          activityMap[key] = ActivityEntity(
-            id = newId,
-            groupId = defaultGroupId,
-            name = actName.trim(),
-            iconKey = "star",
-            sortOrder = nextActSort - 1,
-          )
-          createdActivities++
-        }
-      }
-
-      val photosDir = filesDir?.let { File(it, "photos").apply { mkdirs() } }
-      val now = System.currentTimeMillis()
-
-      for (item in preview.entriesToImport) {
-        val resolvedMood = moodMap[item.moodName.trim().lowercase(Locale.ROOT)]
-          ?: findDefaultMoodByTierOrName(allMoods, item.moodName, item.moodYouGroupId)
-          ?: allMoods.firstOrNull { it.groupId == 3 }
-          ?: allMoods.firstOrNull()
-          ?: continue
-
-        val entryId = entryDao.insertEntry(
-          EntryEntity(
-            moodId = resolvedMood.id,
-            timestampUtc = item.timestampUtc,
-            logicalDate = item.logicalDate,
-            noteTitle = item.noteTitle.trim(),
-            noteText = item.noteText.trim(),
-            isFavorite = item.isFavorite,
-            createdAt = now,
-            updatedAt = now,
-          )
+    preview.beginImportOrThrow()
+    var committed = false
+    try {
+      if (preview.entriesToImport.isEmpty()) {
+        committed = true
+        return@withContext DaylioImportResult(
+          importedEntries = 0,
+          skippedDuplicates = preview.duplicateSkippedCount,
+          createdMoods = 0,
+          createdActivities = 0,
+          importedPhotos = 0,
         )
-        importedEntries++
+      }
 
-        val crossRefs = item.activityNames
-          .mapNotNull { activityMap[it.trim().lowercase(Locale.ROOT)]?.id }
-          .distinct()
-          .map { actId -> EntryActivityCrossRef(entryId = entryId, activityId = actId) }
-        if (crossRefs.isNotEmpty()) {
-          entryDao.insertCrossRefs(crossRefs)
+      MediaRestoreTransaction.processLock.withLock {
+        val now = System.currentTimeMillis()
+        val photosDir = filesDir?.let { File(it, "photos").apply { mkdirs() } }
+        val photoCopies = copyPhotosOutsideTransaction(preview.entriesToImport, photosDir)
+        val outcome = try {
+          withContext(NonCancellable) {
+            runMergeTransaction(preview, database, photoCopies, now).also { committed = true }
+          }
+        } catch (t: Throwable) {
+          if (!committed) {
+            photoCopies.copiedFiles.forEach { file -> runCatching { file.delete() } }
+          }
+          throw t
         }
+        outcome.unusedPhotoFiles.forEach { file -> runCatching { file.delete() } }
 
-        if (photosDir != null && item.attachedPhotoBytes.isNotEmpty()) {
-          val photoEntities = item.attachedPhotoBytes.mapIndexedNotNull { idx, bytes ->
-            runCatching {
-              val fileName = "daylio_${UUID.randomUUID()}.jpg"
-              File(photosDir, fileName).writeBytes(bytes)
-              EntryPhotoEntity(
-                entryId = entryId,
-                relativePath = "photos/$fileName",
-                width = 0,
-                height = 0,
-                sortOrder = idx,
-                createdAt = now,
-              )
-            }.getOrNull()
-          }
-          if (photoEntities.isNotEmpty()) {
-            entryDao.insertPhotos(photoEntities)
-            importedPhotos += photoEntities.size
-          }
-        }
+        val state = outcome.state
+        DaylioImportResult(
+          importedEntries = state.importedEntries,
+          skippedDuplicates = preview.duplicateSkippedCount,
+          createdMoods = state.moodLookup.created,
+          createdActivities = state.activityLookup.created,
+          importedPhotos = state.importedPhotos,
+          missingPhotos = photoCopies.missingCount,
+        )
+      }
+    } finally {
+      preview.finishImport(committed)
+    }
+  }
+
+  private suspend fun runMergeTransaction(
+    preview: DaylioImportPreview,
+    database: MoodYouDatabase,
+    photoCopies: PreparedPhotoCopies,
+    now: Long,
+  ): MergeTransactionOutcome = database.withTransaction {
+    val moodLookup = insertMissingMoods(database.moodDao(), preview.missingMoodSpecs)
+    val activityLookup = insertMissingActivities(database.activityDao(), preview.newActivityNames)
+    val importState = MergeImportState(database.entryDao(), now, moodLookup, activityLookup)
+    val unusedPhotoFiles = mutableListOf<File>()
+    preview.entriesToImport.forEachIndexed { idx, item ->
+      val drafts = photoCopies.byEntryIndex[idx].orEmpty()
+      if (!importSingleEntry(item, drafts, importState)) {
+        drafts.forEach { unusedPhotoFiles.add(it.destFile) }
       }
     }
+    MergeTransactionOutcome(importState, unusedPhotoFiles)
+  }
 
-    DaylioImportResult(
-      importedEntries = importedEntries,
-      skippedDuplicates = preview.duplicateSkippedCount,
-      createdMoods = createdMoods,
-      createdActivities = createdActivities,
-      importedPhotos = importedPhotos,
+  private suspend fun importSingleEntry(
+    item: ParsedDaylioEntry,
+    drafts: List<CopiedPhotoDraft>,
+    state: MergeImportState,
+  ): Boolean {
+    val resolvedMood = resolveTargetMood(state.moodLookup.byName, state.moodLookup.all, item) ?: return false
+    val entryId = state.entryDao.insertEntry(
+      EntryEntity(
+        moodId = resolvedMood.id,
+        timestampUtc = item.timestampUtc,
+        logicalDate = item.logicalDate,
+        noteTitle = item.noteTitle.trim(),
+        noteText = item.noteText.trim(),
+        isFavorite = item.isFavorite,
+        createdAt = state.now,
+        updatedAt = state.now,
+      )
     )
+    state.importedEntries++
+
+    val crossRefs = item.activityNames
+      .mapNotNull { state.activityLookup.byName[it.trim().lowercase(Locale.ROOT)]?.id }
+      .distinct()
+      .map { actId -> EntryActivityCrossRef(entryId = entryId, activityId = actId) }
+    if (crossRefs.isNotEmpty()) {
+      state.entryDao.insertCrossRefs(crossRefs)
+    }
+
+    if (drafts.isNotEmpty()) {
+      val entities = drafts.map { draft ->
+        EntryPhotoEntity(
+          entryId = entryId,
+          relativePath = draft.relativePath,
+          width = 0,
+          height = 0,
+          sortOrder = draft.sortOrder,
+          createdAt = state.now,
+        )
+      }
+      state.entryDao.insertPhotos(entities)
+      state.importedPhotos += entities.size
+    }
+    return true
+  }
+
+  private suspend fun insertMissingMoods(
+    moodDao: MoodDao,
+    missingSpecs: List<ParsedDaylioMoodSpec>,
+  ): MoodLookup {
+    val allMoods = moodDao.getAllMoods().toMutableList()
+    val moodMap = allMoods.associateBy { it.name.trim().lowercase(Locale.ROOT) }.toMutableMap()
+    var nextMoodSort = (allMoods.maxOfOrNull { it.sortOrder } ?: 0) + 1
+    var created = 0
+    for (spec in missingSpecs) {
+      val key = spec.name.trim().lowercase(Locale.ROOT)
+      if (key in moodMap) continue
+      val group = spec.moodYouGroupId.coerceIn(1, 5)
+      val id = moodDao.insertMood(
+        MoodEntity(
+          groupId = group,
+          name = spec.name.trim(),
+          iconKey = "mood_$group",
+          sortOrder = nextMoodSort++,
+          isArchived = false,
+          isDefault = false,
+        )
+      )
+      val inserted = MoodEntity(
+        id = id,
+        groupId = group,
+        name = spec.name.trim(),
+        iconKey = "mood_$group",
+        sortOrder = nextMoodSort - 1,
+      )
+      moodMap[key] = inserted
+      allMoods.add(inserted)
+      created++
+    }
+    return MoodLookup(moodMap, allMoods, created)
+  }
+
+  private suspend fun insertMissingActivities(
+    activityDao: ActivityDao,
+    newNames: List<String>,
+  ): ActivityLookup {
+    val groups = activityDao.getAllGroups()
+    val defaultGroupId = groups.firstOrNull { !it.isArchived }?.id
+      ?: activityDao.insertGroup(ActivityGroupEntity(name = "インポート", sortOrder = 99))
+    val allActs = activityDao.getAllActivities()
+    val activityMap = allActs.associateBy { it.name.trim().lowercase(Locale.ROOT) }.toMutableMap()
+    var nextActSort = (allActs.maxOfOrNull { it.sortOrder } ?: 0) + 1
+    var created = 0
+    for (actName in newNames) {
+      val key = actName.trim().lowercase(Locale.ROOT)
+      if (key in activityMap) continue
+      val newId = activityDao.insertActivity(
+        ActivityEntity(groupId = defaultGroupId, name = actName.trim(), iconKey = "star", sortOrder = nextActSort++)
+      )
+      activityMap[key] = ActivityEntity(
+        id = newId,
+        groupId = defaultGroupId,
+        name = actName.trim(),
+        iconKey = "star",
+        sortOrder = nextActSort - 1,
+      )
+      created++
+    }
+    return ActivityLookup(activityMap, created)
+  }
+
+  private fun resolveTargetMood(
+    moodMap: Map<String, MoodEntity>,
+    allMoods: List<MoodEntity>,
+    item: ParsedDaylioEntry,
+  ): MoodEntity? =
+    moodMap[item.moodName.trim().lowercase(Locale.ROOT)]
+      ?: findDefaultMoodByTierOrName(allMoods, item.moodName, item.moodYouGroupId)
+      ?: allMoods.firstOrNull { it.groupId == 3 }
+      ?: allMoods.firstOrNull()
+
+  private fun safeImageExtension(name: String): String =
+    if (name.lowercase(Locale.ROOT).endsWith(".png")) "png" else "jpg"
+
+  private fun copySingleStagedPhoto(
+    stagedFile: File,
+    photosDir: File,
+    copiedFiles: MutableList<File>,
+  ): File {
+    val fileName = "daylio_${UUID.randomUUID()}.${safeImageExtension(stagedFile.name)}"
+    val dest = File(photosDir, fileName)
+    copiedFiles.add(dest)
+    try {
+      stagedFile.inputStream().use { input ->
+        dest.outputStream().buffered(BoundedArchiveIo.IO_STREAM_BUFFER_SIZE).use { output ->
+          input.copyTo(output, BoundedArchiveIo.BUFFER_SIZE)
+        }
+      }
+      return dest
+    } catch (t: Throwable) {
+      dest.delete()
+      copiedFiles.remove(dest)
+      throw t
+    }
+  }
+
+  private suspend fun copyPhotosOutsideTransaction(
+    entries: List<ParsedDaylioEntry>,
+    photosDir: File?,
+  ): PreparedPhotoCopies {
+    val copiedFiles = mutableListOf<File>()
+    val byEntryIndex = hashMapOf<Int, List<CopiedPhotoDraft>>()
+    var missing = 0
+    try {
+      for ((entryIdx, item) in entries.withIndex()) {
+        if (item.attachedPhotoFiles.isEmpty()) continue
+        if (photosDir == null) {
+          missing += item.attachedPhotoFiles.size
+          continue
+        }
+        val drafts = mutableListOf<CopiedPhotoDraft>()
+        item.attachedPhotoFiles.forEachIndexed { photoIdx, stagedFile ->
+          currentCoroutineContext().ensureActive()
+          if (!stagedFile.isFile) {
+            missing++
+          } else {
+            val destFile = copySingleStagedPhoto(stagedFile, photosDir, copiedFiles)
+            drafts.add(CopiedPhotoDraft(destFile, "photos/${destFile.name}", photoIdx))
+          }
+        }
+        if (drafts.isNotEmpty()) {
+          byEntryIndex[entryIdx] = drafts
+        }
+      }
+      return PreparedPhotoCopies(byEntryIndex, copiedFiles, missing)
+    } catch (t: Throwable) {
+      copiedFiles.forEach { file -> runCatching { file.delete() } }
+      throw t
+    }
   }
 
   private fun parseCsv(
@@ -424,51 +790,46 @@ object DaylioImporter {
   }
 
   private fun parseDaylioArchive(
-    zipBytes: ByteArray,
-    zoneId: ZoneId,
-    warnings: MutableList<String>,
+    zipStream: InputStream,
+    ctx: ArchiveDecodeContext,
   ): List<ParsedDaylioEntry> {
     var payloadBytes: ByteArray? = null
-    val imageEntries = mutableMapOf<String, ByteArray>()
+    val stagedImages = mutableMapOf<String, File>()
+    val stagedPhotosDir = File(ctx.stagingDir, "photos").apply { mkdirs() }
+    var imageCounter = 0
 
-    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
-        if (!entry.isDirectory) {
-          val lower = entry.name.lowercase(Locale.ROOT)
-          val content = zis.readBytes()
-          if (lower.endsWith(".daylio") || lower.endsWith("backup.json")) {
-            payloadBytes = content
-          } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) {
-            val baseName = entry.name.substringAfterLast('/')
-            imageEntries[baseName] = content
-            imageEntries[entry.name] = content
-          }
-        }
-        entry = zis.nextEntry
+    BoundedZipReader(ctx.config.limits, ctx.isCancelled).forEachEntry(zipStream) { entry, entryStream ->
+      val lower = entry.name.lowercase(Locale.ROOT)
+      if (lower.endsWith(".daylio") || lower.endsWith("backup.json")) {
+        payloadBytes = entryStream.readBytes(ctx.config.limits.maxJsonBytes, entry.name)
+      } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) {
+        val stagedFile = File(stagedPhotosDir, "staged_${imageCounter++}.${safeImageExtension(entry.name)}")
+        entryStream.copyToFile(stagedFile, ctx.config.limits.maxSingleMediaBytes, entry.name)
+        stagedImages[entry.name.substringAfterLast('/')] = stagedFile
+        stagedImages[entry.name] = stagedFile
       }
     }
 
     val payload = payloadBytes
     if (payload == null) {
-      warnings.add("バックアップZIP内に backup.daylio が見つかりませんでした。")
+      ctx.warnings.add("バックアップZIP内に backup.daylio が見つかりませんでした。")
       return emptyList()
     }
-    return parseDaylioJsonPayload(payload, imageEntries, zoneId, warnings)
+    return parseDaylioJsonPayload(payload, stagedImages, ctx.config.zoneId, ctx.warnings)
   }
 
   private fun parseDaylioJsonPayload(
     rawBytes: ByteArray,
-    archiveImages: Map<String, ByteArray>,
+    archiveImages: Map<String, File>,
     zoneId: ZoneId,
     warnings: MutableList<String>,
   ): List<ParsedDaylioEntry> {
-    val trimmed = rawBytes.toString(Charsets.UTF_8).trim()
+    val trimmed = rawBytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
     val jsonText = if (trimmed.startsWith("{")) {
       trimmed
     } else {
       runCatching {
-        Base64.getMimeDecoder().decode(trimmed).toString(Charsets.UTF_8)
+        Base64.getMimeDecoder().decode(trimmed).toString(Charsets.UTF_8).removePrefix("\uFEFF")
       }.getOrElse {
         warnings.add("Daylioバックアップのデコードに失敗しました。")
         return emptyList()
@@ -515,11 +876,15 @@ object DaylioImporter {
 
       val activityNames = raw.tags.mapNotNull { tagId -> tagById[tagId]?.name?.takeIf { it.isNotBlank() } }
 
-      val attachedBytes = raw.assets.mapNotNull { assetId ->
+      val attachedFiles = raw.assets.mapNotNull { assetId ->
         val asset = assetById[assetId] ?: return@mapNotNull null
         archiveImages[asset.checksum]
           ?: archiveImages["${asset.checksum}.jpg"]
+          ?: archiveImages["${asset.checksum}.jpeg"]
+          ?: archiveImages["${asset.checksum}.png"]
           ?: archiveImages["${asset.id}.jpg"]
+          ?: archiveImages["${asset.id}.jpeg"]
+          ?: archiveImages["${asset.id}.png"]
       }
 
       ParsedDaylioEntry(
@@ -531,7 +896,7 @@ object DaylioImporter {
         noteTitle = stripBasicHtml(raw.note_title),
         noteText = stripBasicHtml(raw.note),
         isFavorite = raw.isFavorite,
-        attachedPhotoBytes = attachedBytes,
+        attachedPhotoFiles = attachedFiles,
       )
     }
   }
@@ -671,14 +1036,12 @@ object DaylioImporter {
     return "${item.logicalDate}|$time|${item.moodYouGroupId}|${item.noteTitle.trim()}|${item.noteText.trim()}"
   }
 
-  private fun looksLikeZip(bytes: ByteArray): Boolean =
-    bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-
   private fun looksLikeJsonOrBase64Daylio(bytes: ByteArray): Boolean {
     if (bytes.isEmpty()) return false
-    val head = bytes.copyOfRange(0, minOf(64, bytes.size)).toString(Charsets.UTF_8).trimStart()
-    if (head.startsWith("{")) return true
-    if (head.startsWith("eyJ")) return true
-    return false
+    val prefixLen = minOf(HEADER_SNIFF_BYTES, bytes.size)
+    val head = bytes.copyOfRange(0, prefixLen).toString(Charsets.UTF_8)
+      .removePrefix("\uFEFF")
+      .trimStart()
+    return head.startsWith("{") || head.startsWith("eyJ")
   }
 }

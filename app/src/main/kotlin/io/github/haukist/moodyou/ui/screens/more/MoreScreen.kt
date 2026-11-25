@@ -1,6 +1,7 @@
 package io.github.haukist.moodyou.ui.screens.more
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.compose.foundation.background
@@ -93,6 +94,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.haukist.moodyou.data.backup.BackupExportResult
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.PassphrasePolicy
 import io.github.haukist.moodyou.data.backup.SafBackupResult
@@ -115,7 +117,6 @@ import io.github.haukist.moodyou.ui.theme.springPressScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.InputStream
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -176,10 +177,9 @@ fun MoreScreen(
   onAskAfterMidnightChange: (Boolean) -> Unit,
   pinBindings: PinSettingsBindings,
   onBiometricChange: (Boolean) -> Unit,
-  onExportBackupZip: suspend (OutputStream) -> Int,
-  onImportBackup: suspend (InputStream) -> BackupImportSummary,
+  onExportBackupUri: suspend (Uri, CharArray?) -> BackupExportResult,
   onExportCsv: suspend (OutputStream) -> Int,
-  onShareCsv: suspend () -> Pair<android.net.Uri, Int>,
+  onShareCsv: suspend () -> Pair<Uri, Int>,
   onShowMessage: (String) -> Unit,
   bottomContentPadding: PaddingValues,
   modifier: Modifier = Modifier,
@@ -196,9 +196,8 @@ fun MoreScreen(
   onOpenWidgets: () -> Unit = {},
   onOpenDaylioImport: () -> Unit = {},
   onOpenPdfExport: () -> Unit = {},
-  onExportEncryptedBackup: suspend (OutputStream, CharArray) -> Int = { _, _ -> 0 },
-  isEncryptedBackupBytes: (ByteArray) -> Boolean = { false },
-  onImportBackupBytes: suspend (ByteArray, CharArray?) -> BackupImportSummary = { _, _ ->
+  isEncryptedBackupUri: suspend (Uri) -> Boolean = { false },
+  onImportBackupUri: suspend (Uri, CharArray?) -> BackupImportSummary = { _, _ ->
     BackupImportSummary(0, 0, 0)
   },
   onSelectAutoBackupFolder: (String?) -> Unit = {},
@@ -219,7 +218,7 @@ fun MoreScreen(
   var pendingNewPin by remember { mutableStateOf("") }
   var passphrasePurpose by remember { mutableStateOf(PassphrasePurpose.NONE) }
   var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
-  var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+  var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
   var isRunningSafNow by remember { mutableStateOf(false) }
 
   val canUseBiometrics = remember(context) {
@@ -235,13 +234,12 @@ fun MoreScreen(
   ) { uri ->
     if (uri != null) {
       scope.launch {
-        runCatching {
-          context.contentResolver.openOutputStream(uri)?.use { stream ->
-            onExportBackupZip(stream)
-          } ?: error("出力ストリームを開けませんでした")
-        }.onSuccess { count ->
-          onShowMessage("バックアップを保存しました（記録 ${count}件）")
-        }.onFailure { err ->
+        try {
+          val exportResult = onExportBackupUri(uri, null)
+          onShowMessage(formatBackupExportMessage("バックアップを保存しました", exportResult))
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("バックアップに失敗しました: ${err.message}")
         }
       }
@@ -260,14 +258,16 @@ fun MoreScreen(
     pendingExportPassphrase = null
     if (uri != null && !secret.isNullOrBlank()) {
       scope.launch {
-        runCatching {
-          context.contentResolver.openOutputStream(uri)?.use { stream ->
-            onExportEncryptedBackup(stream, secret.toCharArray())
-          } ?: error("出力ストリームを開けませんでした")
-        }.onSuccess { count ->
-          onShowMessage("AES暗号化バックアップを保存しました（記録 ${count}件）")
-        }.onFailure { err ->
+        val passChars = secret.toCharArray()
+        try {
+          val exportResult = onExportBackupUri(uri, passChars)
+          onShowMessage(formatBackupExportMessage("AES暗号化バックアップを保存しました", exportResult))
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("暗号化バックアップに失敗しました: ${err.message}")
+        } finally {
+          passChars.fill('\u0000')
         }
       }
     }
@@ -280,21 +280,17 @@ fun MoreScreen(
   ) { uri ->
     if (uri != null) {
       scope.launch {
-        runCatching {
-          val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("ファイルを読み込めませんでした")
-          if (isEncryptedBackupBytes(rawBytes)) {
-            pendingRestoreBytes = rawBytes
+        try {
+          if (isEncryptedBackupUri(uri)) {
+            pendingRestoreUri = uri
             passphrasePurpose = PassphrasePurpose.RESTORE_ENCRYPTED
-            null
           } else {
-            onImportBackupBytes(rawBytes, null)
-          }
-        }.onSuccess { summary ->
-          if (summary != null) {
+            val summary = onImportBackupUri(uri, null)
             onShowMessage(formatRestoreSuccessMessage(summary, encrypted = false))
           }
-        }.onFailure { err ->
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("復元に失敗しました: ${err.message}")
         }
       }
@@ -983,12 +979,12 @@ fun MoreScreen(
       isUpdatingAutoBackupEncryption = autoBackupEncryption.isUpdating,
       onDismiss = {
         passphrasePurpose = PassphrasePurpose.NONE
-        pendingRestoreBytes = null
+        pendingRestoreUri = null
       },
       onConfirm = { purpose, secret ->
-        val restoreBytes = pendingRestoreBytes
+        val restoreUri = pendingRestoreUri
         passphrasePurpose = PassphrasePurpose.NONE
-        pendingRestoreBytes = null
+        pendingRestoreUri = null
         when (purpose) {
           PassphrasePurpose.EXPORT_ENCRYPTED -> {
             val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
@@ -999,11 +995,11 @@ fun MoreScreen(
             autoBackupEncryption.onChange(true, secret.toCharArray())
           }
           PassphrasePurpose.RESTORE_ENCRYPTED -> {
-            if (restoreBytes != null) {
+            if (restoreUri != null) {
               scope.launch {
                 val passChars = secret.toCharArray()
                 try {
-                  val summary = onImportBackupBytes(restoreBytes, passChars)
+                  val summary = onImportBackupUri(restoreUri, passChars)
                   onShowMessage(formatRestoreSuccessMessage(summary, encrypted = true))
                 } catch (e: CancellationException) {
                   throw e
@@ -1290,5 +1286,16 @@ private fun SettingsSwitchRow(
       enabled = enabled,
       onCheckedChange = onCheckedChange,
     )
+  }
+}
+
+private fun formatBackupExportMessage(prefix: String, result: BackupExportResult): String = buildString {
+  append("$prefix（記録 ${result.entryCount}件")
+  if (result.skippedMediaCount > 0) {
+    append("・見つからない画像等 ${result.skippedMediaCount}件をスキップ")
+  }
+  append("）")
+  if (result.exceedsLocalRestoreLimit) {
+    append(" ※データが大きいため、低メモリ端末では復元できない場合があります")
   }
 }

@@ -6,7 +6,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import io.github.haukist.moodyou.data.backup.BackupManager
+import io.github.haukist.moodyou.data.backup.BackupStorageConfig
 import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
+import io.github.haukist.moodyou.data.importer.DaylioImporter
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
@@ -20,6 +22,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
 
 internal fun readAndroidLockClock(context: Context): LockClockReading {
   val bootCount = runCatching {
@@ -61,13 +65,30 @@ class MoodYouApplication : Application() {
       deleteMediaFile = { path -> MediaStorageHelper.deleteRelativeFile(filesDir, path) },
     )
   }
+  private val backupWorkDir: File by lazy {
+    File(noBackupFilesDir, BackupManager.BACKUP_WORK_SUBDIR)
+  }
   val backupManager: BackupManager by lazy {
-    BackupManager(database, preferencesRepository, filesDir)
+    BackupManager(
+      database = database,
+      preferencesRepository = preferencesRepository,
+      config = BackupStorageConfig(filesDir = filesDir, workDir = backupWorkDir),
+    )
   }
 
   override fun onCreate() {
     super.onCreate()
+    val startupMillis = System.currentTimeMillis()
     runCatching { MediaRestoreTransaction.recoverInterruptedRestore(filesDir) }
+    applicationScope.launch(Dispatchers.IO) {
+      val cleanupCutoffMillis = (startupMillis - 5_000L).coerceAtLeast(0L)
+      MediaRestoreTransaction.cleanupWorkDir(backupWorkDir, olderThanMillis = cleanupCutoffMillis)
+      MediaRestoreTransaction.cleanupWorkDir(
+        File(filesDir, BackupManager.BACKUP_WORK_SUBDIR),
+        olderThanMillis = cleanupCutoffMillis,
+      )
+      DaylioImporter.cleanupStaleStagingDirs(cacheDir, olderThanMillis = cleanupCutoffMillis)
+    }
     NotificationHelper.ensureChannel(this)
     MoodYouWorkScheduler.ensureDailyInsightsSchedule(this)
   }

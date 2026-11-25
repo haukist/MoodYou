@@ -1,5 +1,6 @@
 package io.github.haukist.moodyou.data.backup
 
+import androidx.annotation.VisibleForTesting
 import io.github.haukist.moodyou.data.media.MediaPathValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -11,6 +12,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.logging.Level
+import java.util.logging.Logger
 
 /**
  * Coordinates crash-safe, mutually-exclusive media replacement and database commit for backup restores.
@@ -40,39 +43,102 @@ internal object MediaRestoreTransaction {
     val suppressedError: Throwable?,
   )
 
+  private class MediaRestorePlan(
+    val plainFile: File,
+    val filesDir: File,
+    val payload: MoodYouBackupV1,
+    val limits: ArchiveLimits,
+    val cancelled: () -> Boolean,
+  )
+
+  @VisibleForTesting
   suspend fun execute(
     plainBytes: ByteArray,
     filesDir: File?,
+    limits: ArchiveLimits = ArchiveLimits.DEFAULT,
     commitDatabase: suspend (MoodYouBackupV1) -> BackupImportSummary,
   ): BackupImportSummary = withContext(Dispatchers.IO) {
-    val isZip = BackupManager.isZipArchive(plainBytes)
-    val jsonText = BackupManager.extractArchiveEntries(plainBytes, targetMediaDir = null)
-    val payload = BackupManager.decodeAndValidatePayload(jsonText)
+    val workDir = filesDir?.let { File(it, BackupManager.BACKUP_WORK_SUBDIR) }
+    val tempDir = BoundedArchiveIo.resolveTempDir(workDir)
+    val tempPlain = File.createTempFile(".restore_in_", ".tmp", tempDir)
+    try {
+      tempPlain.writeBytes(plainBytes)
+      execute(tempPlain, filesDir, limits, commitDatabase)
+    } finally {
+      tempPlain.delete()
+    }
+  }
+
+  suspend fun execute(
+    plainFile: File,
+    filesDir: File?,
+    limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+    commitDatabase: suspend (MoodYouBackupV1) -> BackupImportSummary,
+  ): BackupImportSummary = withContext(Dispatchers.IO) {
+    val cancelled = BoundedArchiveIo.cancellationProbe()
+    val isZip = BackupManager.isZipArchive(plainFile)
+    val options = BackupManager.ExtractOptions(limits = limits, isCancelled = cancelled)
+    val payload = try {
+      BackupManager.decodePayloadFromArchive(plainFile, options)
+    } catch (oom: OutOfMemoryError) {
+      throw ArchiveLimitExceededException(
+        "バックアップの復元に十分な空きメモリがありません。",
+        LimitKind.OUT_OF_MEMORY,
+        oom,
+      )
+    }
     if (filesDir == null || !isZip) {
       return@withContext commitDatabase(payload)
     }
+    restoreWithMedia(
+      MediaRestorePlan(plainFile, filesDir, payload, limits, cancelled),
+      commitDatabase,
+    )
+  }
 
-    recoverInterruptedRestore(filesDir)
-    val workspace = createWorkspace(filesDir)
+  private suspend fun restoreWithMedia(
+    plan: MediaRestorePlan,
+    commitDatabase: suspend (MoodYouBackupV1) -> BackupImportSummary,
+  ): BackupImportSummary {
+    recoverInterruptedRestore(plan.filesDir)
+    val workspace = createWorkspace(plan.filesDir)
     var canDeleteBackup = false
-    try {
-      val referencedPaths = collectSanitizedReferencedPaths(payload)
+    return try {
+      val referencedPaths = collectSanitizedReferencedPaths(plan.payload)
       if (referencedPaths.isNotEmpty()) {
-        BackupManager.extractArchiveEntries(
-          rawBytes = plainBytes,
-          targetMediaDir = workspace.stagingDir,
-          allowedPaths = referencedPaths,
+        BackupManager.extractMediaEntries(
+          plan.plainFile,
+          BackupManager.ExtractOptions(
+            targetMediaDir = workspace.stagingDir,
+            allowedPaths = referencedPaths,
+            limits = plan.limits,
+            isCancelled = plan.cancelled,
+          ),
         )
       }
-      val summary = commitWithJournal(workspace, payload, commitDatabase)
+      val summary = commitWithJournal(workspace, plan.payload, commitDatabase)
       canDeleteBackup = true
       summary
     } finally {
       workspace.stagingDir.deleteRecursively()
       if (canDeleteBackup) {
         workspace.backupDir.deleteRecursively()
-        File(filesDir, RESTORE_JOURNAL_FILE).delete()
+        File(plan.filesDir, RESTORE_JOURNAL_FILE).delete()
       }
+    }
+  }
+
+  /** Deletes leftover temp files in [workDir] last modified strictly before [olderThanMillis]. */
+  fun cleanupWorkDir(workDir: File, olderThanMillis: Long = Long.MAX_VALUE) {
+    if (!workDir.exists()) return
+    runCatching {
+      workDir.listFiles()?.forEach { child ->
+        if (child.lastModified() < olderThanMillis) {
+          child.deleteRecursively()
+        }
+      }
+    }.onFailure { err ->
+      Logger.getLogger("MediaRestoreTransaction").log(Level.WARNING, "Failed to clean backup work dir", err)
     }
   }
 

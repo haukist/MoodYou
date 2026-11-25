@@ -4,12 +4,15 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.haukist.moodyou.MoodYouApplication
 import io.github.haukist.moodyou.data.backup.AutoBackupEncryptionUpdater
+import io.github.haukist.moodyou.data.backup.BackupExportResult
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.KeystorePassphraseVault
 import io.github.haukist.moodyou.data.backup.SafBackupManager
@@ -17,9 +20,11 @@ import io.github.haukist.moodyou.data.backup.SafBackupResult
 import io.github.haukist.moodyou.data.export.CsvExporter
 import io.github.haukist.moodyou.data.export.PdfExportOptions
 import io.github.haukist.moodyou.data.export.PdfExporter
+import io.github.haukist.moodyou.data.importer.DaylioExistingData
 import io.github.haukist.moodyou.data.importer.DaylioImportPreview
 import io.github.haukist.moodyou.data.importer.DaylioImportResult
 import io.github.haukist.moodyou.data.importer.DaylioImporter
+import io.github.haukist.moodyou.data.importer.DaylioPreviewConfig
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
@@ -76,6 +81,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.scan
@@ -675,6 +681,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   override fun onCleared() {
     super.onCleared()
+    clearDaylioPreview()
     voiceMemoController.releaseAll()
   }
 
@@ -951,56 +958,135 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     SafBackupManager.performBackup(app, backupManager, prefsRepo)
 
   // Backup, Encryption, Daylio Import & Export (CSV / PDF)
-  suspend fun exportBackupZip(outputStream: OutputStream): Int =
-    backupManager.exportZipToStream(outputStream)
+  private val _daylioPreview = MutableStateFlow<DaylioImportPreview?>(null)
+  val daylioPreview: StateFlow<DaylioImportPreview?> = _daylioPreview.asStateFlow()
 
-  suspend fun exportEncryptedBackup(outputStream: OutputStream, passphrase: CharArray): Int =
-    backupManager.exportEncryptedBackup(outputStream, passphrase)
+  private val _isDaylioImporting = MutableStateFlow(false)
+  val isDaylioImporting: StateFlow<Boolean> = _isDaylioImporting.asStateFlow()
 
-  fun isEncryptedBackupBytes(bytes: ByteArray): Boolean =
-    backupManager.isEncryptedBackup(bytes)
+  fun clearDaylioPreview() {
+    val previous = _daylioPreview.getAndUpdate { null }
+    if (previous != null) {
+      app.applicationScope.launch(Dispatchers.IO) { previous.close() }
+    }
+  }
 
-  suspend fun importBackupBytes(
-    context: Context,
-    rawBytes: ByteArray,
+  suspend fun exportBackupToUri(uri: Uri, passphrase: CharArray? = null): BackupExportResult {
+    val secretCopy = passphrase?.copyOf()
+    return withContext(Dispatchers.IO) {
+      var streamOpened = false
+      var archiveWritten = false
+      try {
+        backupManager.exportArchive(passphrase = secretCopy, markCreated = true) {
+          val stream = SafBackupManager.openOutputStreamTruncating(app.contentResolver, uri)
+            ?: error("出力ストリームを開けませんでした")
+          streamOpened = true
+          stream
+        }.also { archiveWritten = true }
+      } catch (t: Throwable) {
+        if (!archiveWritten && (streamOpened || queryDocumentSize(uri) == 0L)) {
+          withContext(NonCancellable) {
+            runCatching { DocumentsContract.deleteDocument(app.contentResolver, uri) }
+          }
+        }
+        throw t
+      } finally {
+        secretCopy?.fill('\u0000')
+      }
+    }
+  }
+
+  private fun queryDocumentSize(uri: Uri): Long? = runCatching {
+    app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+    }
+  }.getOrNull()
+
+  suspend fun isEncryptedBackupUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    app.contentResolver.openInputStream(uri)?.use { stream ->
+      backupManager.isEncryptedBackup(stream)
+    } ?: false
+  }
+
+  suspend fun importBackupUri(
+    uri: Uri,
     passphrase: CharArray? = null,
   ): BackupImportSummary {
-    val summary = backupManager.importBackupBytes(rawBytes, passphrase)
-    clearLocalPhotoBitmapCache()
-    val enabled = repository.getEnabledReminders()
-    ReminderScheduler.rescheduleAll(context, enabled)
-    val current = prefsRepo.getCurrent()
-    MoodYouWorkScheduler.syncAutoBackupSchedule(
-      context = context,
-      frequency = current.autoBackupFrequency,
-      hasFolder = !current.autoBackupFolderUri.isNullOrBlank(),
-    )
-    refreshWidgetsAsync()
-    return summary
+    val secretCopy = passphrase?.copyOf()
+    return app.applicationScope.async(Dispatchers.IO) {
+      try {
+        val summary = app.contentResolver.openInputStream(uri)?.use { stream ->
+          backupManager.importFromStream(stream, secretCopy)
+        } ?: error("バックアップファイルを開けませんでした")
+        withContext(NonCancellable) {
+          runCatching {
+            clearLocalPhotoBitmapCache()
+            val enabled = repository.getEnabledReminders()
+            ReminderScheduler.rescheduleAll(app, enabled)
+            val current = prefsRepo.getCurrent()
+            MoodYouWorkScheduler.syncAutoBackupSchedule(
+              context = app,
+              frequency = current.autoBackupFrequency,
+              hasFolder = !current.autoBackupFolderUri.isNullOrBlank(),
+            )
+            refreshWidgetsAsync()
+          }.onFailure { err ->
+            Log.w(TAG, "Post-restore sync failed", err)
+          }
+        }
+        summary
+      } finally {
+        secretCopy?.fill('\u0000')
+      }
+    }.await()
   }
 
-  suspend fun previewDaylioImport(rawBytes: ByteArray): DaylioImportPreview =
-    withContext(Dispatchers.IO) {
-      val existingEntries = app.database.entryDao().getAllEntriesWithDetailsOnce()
-      val existingMoods = app.database.moodDao().getAllMoods()
-      val existingActivities = app.database.activityDao().getAllActivities()
-      DaylioImporter.previewImport(
-        rawBytes = rawBytes,
-        existingEntries = existingEntries,
-        existingMoods = existingMoods,
-        existingActivities = existingActivities,
-      )
+  suspend fun previewDaylioImport(uri: Uri): DaylioImportPreview {
+    var loaded: DaylioImportPreview? = null
+    val preview = try {
+      withContext(Dispatchers.IO) {
+        app.contentResolver.openInputStream(uri)?.use { stream ->
+          val existing = DaylioExistingData(
+            entries = app.database.entryDao().getAllEntriesWithDetailsOnce(),
+            moods = app.database.moodDao().getAllMoods(),
+            activities = app.database.activityDao().getAllActivities(),
+          )
+          DaylioImporter.previewImportFromStream(
+            inputStream = stream,
+            existing = existing,
+            config = DaylioPreviewConfig(stagingRoot = app.cacheDir),
+          ).also { loaded = it }
+        } ?: error("ファイルを読み込めませんでした")
+      }
+    } catch (t: Throwable) {
+      app.applicationScope.launch(Dispatchers.IO) { loaded?.close() }
+      throw t
     }
-
-  suspend fun executeDaylioMergeImport(preview: DaylioImportPreview): DaylioImportResult {
-    val result = DaylioImporter.executeMergeImport(
-      preview = preview,
-      database = app.database,
-      filesDir = app.filesDir,
-    )
-    MoodYouWidgetUpdater.refreshAll(app)
-    return result
+    val old = _daylioPreview.getAndUpdate { preview }
+    if (old != null && old !== preview) {
+      app.applicationScope.launch(Dispatchers.IO) { old.close() }
+    }
+    return preview
   }
+
+  // Detach from caller UI scope on applicationScope so leaving DaylioImportScreen cannot abort DB commit or orphan staging files.
+  suspend fun executeDaylioMergeImport(preview: DaylioImportPreview): DaylioImportResult =
+    app.applicationScope.async(Dispatchers.IO) {
+      _isDaylioImporting.value = true
+      try {
+        val result = DaylioImporter.executeMergeImport(
+          preview = preview,
+          database = app.database,
+          filesDir = app.filesDir,
+        )
+        _daylioPreview.getAndUpdate { current -> if (current === preview) null else current }
+        runCatching { MoodYouWidgetUpdater.refreshAll(app) }
+          .onFailure { err -> Log.w(TAG, "Post-Daylio widget refresh failed", err) }
+        result
+      } finally {
+        _isDaylioImporting.value = false
+      }
+    }.await()
 
   suspend fun exportCsvToStream(outputStream: OutputStream): Int {
     val items = allEntries.value.ifEmpty {

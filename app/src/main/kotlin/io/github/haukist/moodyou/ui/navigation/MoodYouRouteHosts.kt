@@ -285,10 +285,7 @@ internal fun MoreTabHost(
       pinLockoutDeadlineFlow = viewModel.pinLockoutDeadlineElapsedMillis,
     ),
     onBiometricChange = viewModel::setBiometricEnabled,
-    onExportBackupZip = viewModel::exportBackupZip,
-    onImportBackup = { stream ->
-      viewModel.importBackupBytes(context, stream.readBytes(), null)
-    },
+    onExportBackupUri = viewModel::exportBackupToUri,
     onExportCsv = viewModel::exportCsvToStream,
     onShareCsv = { viewModel.prepareCsvShareUri(context) },
     onShowMessage = callbacks.onShowMessage,
@@ -306,11 +303,8 @@ internal fun MoreTabHost(
     onOpenWidgets = { callbacks.onNavigate(MoodYouRoute.Widgets) },
     onOpenDaylioImport = { callbacks.onNavigate(MoodYouRoute.DaylioImport) },
     onOpenPdfExport = { callbacks.onNavigate(MoodYouRoute.PdfExport()) },
-    onExportEncryptedBackup = viewModel::exportEncryptedBackup,
-    isEncryptedBackupBytes = viewModel::isEncryptedBackupBytes,
-    onImportBackupBytes = { bytes, pass ->
-      viewModel.importBackupBytes(context, bytes, pass)
-    },
+    isEncryptedBackupUri = viewModel::isEncryptedBackupUri,
+    onImportBackupUri = viewModel::importBackupUri,
     onSelectAutoBackupFolder = viewModel::setAutoBackupFolder,
     onAutoBackupFrequencyChange = viewModel::setAutoBackupFrequency,
     autoBackupEncryption = AutoBackupEncryptionUi(

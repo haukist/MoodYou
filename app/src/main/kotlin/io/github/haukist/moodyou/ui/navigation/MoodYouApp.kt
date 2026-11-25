@@ -219,14 +219,17 @@ fun MoodYouApp(
   var isExecutingExternalDiscard by remember { mutableStateOf(false) }
 
   val updateBackStack: ((MoodYouBackStackState) -> MoodYouBackStackState) -> Unit = { transform ->
-    val oldIds = backStackState.entries.map { it.id }.toSet()
+    val oldEntries = backStackState.entries
     val next = transform(backStackState)
     backStackState = next
     val keptIds = next.entries.map { it.id }.toSet()
-    (oldIds - keptIds).forEach { removedId ->
-      editorStatuses.remove(removedId)
-      routeSaveableStateHolder.removeState("route_$removedId")
-      viewModel.clearEditorSaveStatesForEntry(removedId)
+    oldEntries.filter { it.id !in keptIds }.forEach { removed ->
+      editorStatuses.remove(removed.id)
+      routeSaveableStateHolder.removeState("route_${removed.id}")
+      viewModel.clearEditorSaveStatesForEntry(removed.id)
+      if (removed.route is MoodYouRoute.DaylioImport) {
+        viewModel.clearDaylioPreview()
+      }
     }
   }
   val navigateTo: (MoodYouRoute) -> Unit = remember(viewModel, routeSaveableStateHolder) {
@@ -625,12 +628,19 @@ fun MoodYouApp(
           onBack = { navigateBackFrom(entry.id) },
         )
 
-        MoodYouRoute.DaylioImport -> DaylioImportScreen(
-          onPreviewImport = viewModel::previewDaylioImport,
-          onExecuteMergeImport = viewModel::executeDaylioMergeImport,
-          onShowMessage = showSnackbarMessage,
-          onBack = { navigateBackFrom(entry.id) },
-        )
+        MoodYouRoute.DaylioImport -> {
+          val daylioPreview by viewModel.daylioPreview.collectAsStateWithLifecycle()
+          val isDaylioImporting by viewModel.isDaylioImporting.collectAsStateWithLifecycle()
+          DaylioImportScreen(
+            preview = daylioPreview,
+            isImporting = isDaylioImporting,
+            onPreviewImport = viewModel::previewDaylioImport,
+            onClearPreview = viewModel::clearDaylioPreview,
+            onExecuteMergeImport = viewModel::executeDaylioMergeImport,
+            onShowMessage = showSnackbarMessage,
+            onBack = { navigateBackFrom(entry.id) },
+          )
+        }
       }
       }
     }

@@ -3,6 +3,7 @@ package io.github.haukist.moodyou.data.backup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -79,29 +80,176 @@ class BackupManagerSecurityTest {
     assertEquals("{\"fallback\":true}", BackupManager.extractArchiveEntries(zipBytes, null))
   }
 
-  @Test(expected = IllegalArgumentException::class)
+  @Test
   fun extractArchiveEntries_rejectsDuplicateBackupJson() {
     val rawZip = buildZip(
       "backup.json" to "{\"first\":true}".toByteArray(),
       "backu2.json" to "{\"second\":true}".toByteArray(),
     )
-    // Patch the second entry name in the local/central ZIP headers without altering CRC-32
     val patched = String(rawZip, Charsets.ISO_8859_1)
       .replace("backu2.json", "backup.json")
       .toByteArray(Charsets.ISO_8859_1)
-    BackupManager.extractArchiveEntries(patched, null)
+    assertThrows(IllegalArgumentException::class.java) {
+      BackupManager.extractArchiveEntries(patched, null)
+    }
   }
 
-  @Test(expected = IllegalArgumentException::class)
+  @Test
   fun extractArchiveEntries_throwsWhenNoRootJsonPresent() {
     val zipBytes = buildZip("photos/only_media.json" to "{}".toByteArray())
-    BackupManager.extractArchiveEntries(zipBytes, null)
+    assertThrows(IllegalArgumentException::class.java) {
+      BackupManager.extractArchiveEntries(zipBytes, null)
+    }
   }
 
   @Test
   fun extractArchiveEntries_returnsPlainJsonWhenInputIsNotZip() {
     val raw = "{\"plain\":true}".toByteArray()
     assertEquals("{\"plain\":true}", BackupManager.extractArchiveEntries(raw, null))
+  }
+
+  @Test
+  fun extractArchiveEntries_enforcesMaxEntriesIncludingDirectories() {
+    val filesDir = tempFolder.newFolder("entries_limit")
+    val zipWithDir = buildZip(
+      "photos/" to ByteArray(0),
+      "backup.json" to "{}".toByteArray(),
+      "photos/a.jpg" to byteArrayOf(1),
+    )
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(zipWithDir, filesDir, limits = ArchiveLimits(maxEntries = 2))
+    }
+  }
+
+  @Test
+  fun extractArchiveEntries_enforcesJsonAndMediaByteLimits() {
+    val filesDir = tempFolder.newFolder("bombed_files")
+
+    val bigJsonZip = buildZip("backup.json" to ByteArray(256) { 'a'.code.toByte() })
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(bigJsonZip, null, limits = ArchiveLimits(maxJsonBytes = 64L))
+    }
+
+    val bigMediaZip = buildZip(
+      "backup.json" to "{}".toByteArray(),
+      "photos/huge.jpg" to ByteArray(20_000) { 0x11 },
+    )
+    val bigMediaFile = tempFolder.newFile("big_media.zip").apply { writeBytes(bigMediaZip) }
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(bigMediaFile, filesDir, limits = ArchiveLimits(maxSingleMediaBytes = 10_000L))
+    }
+
+    val multiMediaZip = buildZip(
+      "backup.json" to "{}".toByteArray(),
+      "photos/one.jpg" to ByteArray(10_000) { 0x22 },
+      "photos/two.jpg" to ByteArray(10_000) { 0x33 },
+    )
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(
+        multiMediaZip,
+        filesDir,
+        limits = ArchiveLimits(maxSingleMediaBytes = 15_000L, maxTotalBytes = 16_000L),
+      )
+    }
+  }
+
+  @Test
+  fun extractArchiveEntries_countsSkippedAndDisallowedEntriesTowardTotalLimit() {
+    val filesDir = tempFolder.newFolder("skip_bomb_files")
+    val bombZip = buildZip(
+      "backup.json" to "{}".toByteArray(),
+      "photos/unreferenced_bomb.jpg" to ByteArray(10_000) { 0x7E },
+    )
+
+    // Pass 1 (targetMediaDir == null) must still count skipped media against maxTotalBytes
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(
+        bombZip,
+        targetMediaDir = null,
+        limits = ArchiveLimits(maxSingleMediaBytes = 20_000L, maxTotalBytes = 4_096L),
+      )
+    }
+
+    // Pass 2 (allowedPaths excludes unreferenced_bomb.jpg) must still count skipped entry
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.extractArchiveEntries(
+        bombZip,
+        targetMediaDir = filesDir,
+        allowedPaths = emptySet(),
+        limits = ArchiveLimits(maxSingleMediaBytes = 20_000L, maxTotalBytes = 4_096L),
+      )
+    }
+
+    // Exact match + trailing empty entry still succeeds
+    val exactPlusEmpty = buildZip(
+      "backup.json" to "{}".toByteArray(),
+      "photos/exact.jpg" to ByteArray(98),
+      "photos/empty.jpg" to ByteArray(0),
+    )
+    assertEquals(
+      "{}",
+      BackupManager.extractArchiveEntries(
+        exactPlusEmpty,
+        filesDir,
+        limits = ArchiveLimits(maxSingleMediaBytes = 200L, maxTotalBytes = 100L),
+      ),
+    )
+  }
+
+  @Test
+  fun validateExportBounds_enforcesSameLimitsOnExportSide() {
+    val mediaFile = tempFolder.newFile("big_photo.jpg").apply { writeBytes(ByteArray(2_000) { 0x01 }) }
+    val mediaItem = BackupManager.MediaArchiveItem("photos/big_photo.jpg", mediaFile, mediaFile.length())
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.validateExportBounds(
+        jsonSize = 100L,
+        mediaFiles = listOf(mediaItem),
+        limits = ArchiveLimits(maxSingleMediaBytes = 1_500L),
+      )
+    }
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.validateExportBounds(
+        jsonSize = 1_000L,
+        mediaFiles = listOf(mediaItem),
+        limits = ArchiveLimits(maxTotalBytes = 2_500L),
+      )
+    }
+  }
+
+  @Test
+  fun estimateMaxArchiveBytes_boundsActualEncryptedZipSizeAcrossIncompressiblePayloads() {
+    val rng = java.security.SecureRandom()
+    val pass = "estimate-invariant-pass".toCharArray()
+    val jsonBytes = """{"schemaVersion":3}""".toByteArray(Charsets.UTF_8)
+
+    for (entryCount in listOf(0, 1, 5, 25)) {
+      val dir = tempFolder.newFolder("est_$entryCount")
+      val media = (0 until entryCount).map { idx ->
+        val size = (idx * 7919 + 123) % 40_000 + 1
+        val file = File(dir, "m_$idx.jpg").apply {
+          writeBytes(ByteArray(size).also { rng.nextBytes(it) })
+        }
+        BackupManager.MediaArchiveItem("photos/m_$idx.jpg", file, size.toLong())
+      }
+      val estimate = BackupManager.estimateMaxArchiveBytes(jsonBytes.size.toLong(), media)
+      val encrypted = ByteArrayOutputStream().use { out ->
+        kotlinx.coroutines.runBlocking {
+          BackupCrypto.encryptStream(pass, out) { cipherOut ->
+            ZipOutputStream(cipherOut).use { zos ->
+              zos.putNextEntry(ZipEntry("backup.json"))
+              zos.write(jsonBytes)
+              zos.closeEntry()
+              BackupManager.writeMediaFilesToZip(zos, media)
+            }
+          }
+        }
+        out.toByteArray()
+      }
+      assertTrue(
+        "Encrypted size ${encrypted.size} exceeded estimate $estimate for $entryCount media entries",
+        encrypted.size.toLong() <= estimate,
+      )
+    }
   }
 
   @Test
@@ -188,5 +336,128 @@ class BackupManagerSecurityTest {
     assertNull(milestones[1].coverPhotoPath)
     assertNull(milestones[2].coverPhotoPath)
     assertEquals(1, skippedCovers)
+  }
+
+  @Test
+  fun decodePayloadFromArchive_decodesPlainAndZipStreamsAndRejectsOversizedOrDuplicateJson() {
+    val validJson = BackupManager.json.encodeToString(
+      MoodYouBackupV1(
+        exportedAtUtc = 1_795_000_000_000L,
+        moodGroups = listOf(BackupMoodGroup(id = 3, defaultKey = "neutral", sortOrder = 3)),
+        moods = listOf(
+          BackupMood(
+            id = 1L,
+            groupId = 3,
+            name = "普通",
+            iconKey = "mood_3",
+            sortOrder = 1,
+            isArchived = false,
+            isDefault = true,
+          )
+        ),
+        activityGroups = emptyList(),
+        activities = emptyList(),
+        entries = emptyList(),
+        entryActivities = emptyList(),
+        reminders = emptyList(),
+        preferences = BackupPreferences(
+          themeMode = "SYSTEM",
+          paletteId = "DEFAULT",
+          useDynamicColor = true,
+          startOfWeek = "MONDAY",
+          askAfterMidnight = false,
+          amoledDark = false,
+        ),
+      )
+    ).toByteArray(Charsets.UTF_8)
+
+    val plainFile = tempFolder.newFile("plain.json").apply { writeBytes(validJson) }
+    val decodedPlain = BackupManager.decodePayloadFromArchive(plainFile, BackupManager.ExtractOptions())
+    assertEquals(1, decodedPlain.moods.size)
+
+    val zipFile = tempFolder.newFile("valid.zip").apply {
+      writeBytes(buildZip("backup.json" to validJson))
+    }
+    val decodedZip = BackupManager.decodePayloadFromArchive(zipFile, BackupManager.ExtractOptions())
+    assertEquals("普通", decodedZip.moods.single().name)
+
+    assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.decodePayloadFromArchive(
+        zipFile,
+        BackupManager.ExtractOptions(limits = ArchiveLimits(maxJsonBytes = 32L)),
+      )
+    }
+
+    val rawDupZip = buildZip("backup.json" to validJson, "backu2.json" to validJson)
+    val patchedDupZip = String(rawDupZip, Charsets.ISO_8859_1)
+      .replace("backu2.json", "backup.json")
+      .toByteArray(Charsets.ISO_8859_1)
+    val dupZipFile = tempFolder.newFile("dup.zip").apply { writeBytes(patchedDupZip) }
+    assertThrows(IllegalArgumentException::class.java) {
+      BackupManager.decodePayloadFromArchive(dupZipFile, BackupManager.ExtractOptions())
+    }
+
+    val unrelatedFirstZip = tempFolder.newFile("unrelated_first.zip").apply {
+      writeBytes(
+        buildZip(
+          "export.json" to """{"unrelated":true}""".toByteArray(Charsets.UTF_8),
+          "backup.json" to validJson,
+        ),
+      )
+    }
+    val resolvedFromFallbackOrder = BackupManager.decodePayloadFromArchive(
+      unrelatedFirstZip,
+      BackupManager.ExtractOptions(),
+    )
+    assertEquals("普通", resolvedFromFallbackOrder.moods.single().name)
+
+    val bombFallbackZip = tempFolder.newFile("bomb_fallback.zip").apply {
+      val badHugeJson = ("not-json-" + "0".repeat(20_000)).toByteArray(Charsets.UTF_8)
+      writeBytes(buildZip("export.json" to badHugeJson, "backup.json" to validJson))
+    }
+    val bombErr = assertThrows(ArchiveLimitExceededException::class.java) {
+      BackupManager.decodePayloadFromArchive(
+        bombFallbackZip,
+        BackupManager.ExtractOptions(limits = ArchiveLimits(maxTotalBytes = 4_096L)),
+      )
+    }
+    assertEquals(LimitKind.TOTAL_ARCHIVE, bombErr.kind)
+  }
+
+  @Test
+  fun writeMediaFilesToZip_skipsMissingFileAndEnforcesSnapshotBoundOnConcurrentGrowth() {
+    val vanished = File(tempFolder.root, "vanished.jpg")
+    val existing = tempFolder.newFile("present.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+    val baos = ByteArrayOutputStream()
+    val skipped = ZipOutputStream(baos).use { zos ->
+      BackupManager.writeMediaFilesToZip(
+        zos,
+        listOf(
+          BackupManager.MediaArchiveItem("photos/vanished.jpg", vanished, 100L),
+          BackupManager.MediaArchiveItem("photos/present.jpg", existing, 4L),
+        ),
+      )
+    }
+    assertEquals(1, skipped)
+    val names = mutableListOf<String>()
+    ZipInputStream(ByteArrayInputStream(baos.toByteArray())).use { zis ->
+      var e = zis.nextEntry
+      while (e != null) {
+        names.add(e.name)
+        e = zis.nextEntry
+      }
+    }
+    assertEquals(listOf("photos/present.jpg"), names)
+
+    existing.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+    val growthErr = assertThrows(ArchiveLimitExceededException::class.java) {
+      ZipOutputStream(ByteArrayOutputStream()).use { zos ->
+        BackupManager.writeMediaFilesToZip(
+          zos,
+          listOf(BackupManager.MediaArchiveItem("photos/present.jpg", existing, 4L)),
+        )
+      }
+    }
+    assertEquals(LimitKind.CONCURRENT_MODIFICATION, growthErr.kind)
   }
 }

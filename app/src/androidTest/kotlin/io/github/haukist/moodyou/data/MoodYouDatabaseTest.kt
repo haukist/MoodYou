@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
 import android.system.ErrnoException
 import android.system.Os
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -9,10 +10,17 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.haukist.moodyou.data.backup.ArchiveLimitExceededException
+import io.github.haukist.moodyou.data.backup.ArchiveLimits
+import io.github.haukist.moodyou.data.backup.BackupCrypto
 import io.github.haukist.moodyou.data.backup.BackupManager
+import io.github.haukist.moodyou.data.backup.BackupStorageConfig
+import io.github.haukist.moodyou.data.backup.InvalidPassphraseException
 import io.github.haukist.moodyou.data.export.PdfExportOptions
 import io.github.haukist.moodyou.data.export.PdfExporter
+import io.github.haukist.moodyou.data.importer.DaylioExistingData
 import io.github.haukist.moodyou.data.importer.DaylioImporter
+import io.github.haukist.moodyou.data.importer.DaylioPreviewConfig
 import io.github.haukist.moodyou.data.local.DefaultSeedData
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
@@ -41,6 +49,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeNoException
@@ -50,8 +59,11 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.SecureRandom
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class MoodYouDatabaseTest {
@@ -187,9 +199,11 @@ class MoodYouDatabaseTest {
     """.trimIndent().toByteArray(Charsets.UTF_8)
     val preview = DaylioImporter.previewImport(
       rawBytes = csv,
-      existingEntries = repository.observeAllEntries().first(),
-      existingMoods = repository.observeAllMoods().first(),
-      existingActivities = repository.observeAllActivities().first(),
+      existing = DaylioExistingData(
+        entries = repository.observeAllEntries().first(),
+        moods = repository.observeAllMoods().first(),
+        activities = repository.observeAllActivities().first(),
+      ),
     )
     assertEquals(1, preview.newEntriesCount)
     val importResult = DaylioImporter.executeMergeImport(preview, db, null)
@@ -987,5 +1001,542 @@ class MoodYouDatabaseTest {
     assertTrue(repository.observeWritingTemplates().first().isEmpty())
     assertEquals(0, db.scaleDao().getScaleCount())
     assertTrue(db.reminderDao().getAllReminders().isEmpty())
+  }
+
+  @Test
+  fun backupManager_exportEncryptedStreamWithMediaRoundTripsAndCleansWorkDir() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_backup_rt_${System.nanoTime()}").apply { mkdirs() }
+    val filesDir = File(testRoot, "files").apply { mkdirs() }
+    val workDir = File(testRoot, "backup_work").apply { mkdirs() }
+    try {
+      val moodId = repository.observeActiveMoods().first().first().id
+      val entryId = repository.saveEntry(
+        entryId = null,
+        moodId = moodId,
+        timestampUtc = 1_795_400_000_000L,
+        logicalDate = LocalDate.of(2026, 11, 23),
+        noteTitle = "メディア付き",
+        noteText = "写真あり",
+        isFavorite = false,
+        activityIds = emptySet(),
+      )
+      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 4, 5)
+      val photoFile = File(filesDir, "photos/test_pic.jpg").apply {
+        parentFile?.mkdirs()
+        writeBytes(photoBytes)
+      }
+      db.entryDao().insertPhotos(
+        listOf(
+          EntryPhotoEntity(
+            entryId = entryId,
+            relativePath = "photos/test_pic.jpg",
+            width = 10,
+            height = 10,
+            sortOrder = 0,
+            createdAt = 1L,
+          )
+        )
+      )
+
+      val backupManager = BackupManager(
+        db,
+        prefsRepo,
+        BackupStorageConfig(filesDir = filesDir, workDir = workDir),
+      )
+      val encFile = File(testRoot, "backup.moodyou.enc")
+      val pass = "media-roundtrip-pass".toCharArray()
+      encFile.outputStream().use { out ->
+        backupManager.exportArchiveToStream(out, pass)
+      }
+      assertTrue(backupManager.isEncryptedBackup(encFile))
+
+      repository.deleteEntry(entryId)
+      photoFile.delete()
+      assertTrue(repository.observeAllEntries().first().isEmpty())
+      assertFalse(photoFile.exists())
+
+      // Wrong passphrase leaves no decrypted temp files in workDir
+      assertThrows(InvalidPassphraseException::class.java) {
+        runBlocking { backupManager.importFromFile(encFile, "wrong-pass".toCharArray()) }
+      }
+      assertTrue(workDir.listFiles().isNullOrEmpty())
+
+      // Oversized archive limit on importFromStream rejects cleanly and leaves no spooled file
+      assertThrows(ArchiveLimitExceededException::class.java) {
+        runBlocking {
+          encFile.inputStream().use { input ->
+            backupManager.importFromStream(
+              inputStream = input,
+              passphrase = pass,
+              limits = ArchiveLimits(maxArchiveBytes = 64L),
+            )
+          }
+        }
+      }
+      assertTrue(workDir.listFiles().isNullOrEmpty())
+
+      // Valid restore recovers DB entry and media file and empties workDir
+      val summary = backupManager.importFromFile(encFile, pass)
+      assertEquals(1, summary.entryCount)
+      assertTrue(photoFile.isFile)
+      assertTrue(photoBytes.contentEquals(photoFile.readBytes()))
+      assertTrue(workDir.listFiles().isNullOrEmpty())
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun daylioMergeImport_failedTransactionPreservesStagingForRetryThenCleansUp() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_daylio_retry_${System.nanoTime()}").apply { mkdirs() }
+    val stagingRoot = File(testRoot, "staging").apply { mkdirs() }
+    val filesDir = File(testRoot, "files").apply { mkdirs() }
+    try {
+      val daylioJson = """
+        {
+          "version": 15,
+          "customMoods": [{"id": 1, "custom_name": "最高", "mood_group_id": 1}],
+          "tags": [],
+          "assets": [{"id": 42, "checksum": "photo_42", "type": 1, "createdAt": 1700000000000}],
+          "dayEntries": [{
+            "id": 900,
+            "minute": 30, "hour": 9, "day": 15, "month": 10, "year": 2026,
+            "datetime": 0, "mood": 1, "note_title": "Daylio", "note": "retry test",
+            "tags": [], "assets": [42], "isFavorite": false
+          }]
+        }
+      """.trimIndent().toByteArray(Charsets.UTF_8)
+      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x10, 0x20, 0x30)
+      val zipBytes = ByteArrayOutputStream().use { baos ->
+        ZipOutputStream(baos).use { zos ->
+          zos.putNextEntry(ZipEntry("backup.daylio"))
+          zos.write(daylioJson)
+          zos.closeEntry()
+          zos.putNextEntry(ZipEntry("assets/photos/photo_42.jpg"))
+          zos.write(photoBytes)
+          zos.closeEntry()
+        }
+        baos.toByteArray()
+      }
+
+      val existing = DaylioExistingData(
+        entries = repository.observeAllEntries().first(),
+        moods = repository.observeAllMoods().first(),
+        activities = repository.observeAllActivities().first(),
+      )
+      val preview = DaylioImporter.previewImportFromStream(
+        ByteArrayInputStream(zipBytes),
+        existing,
+        DaylioPreviewConfig(stagingRoot = stagingRoot),
+      )
+      assertEquals(1, preview.photoCount)
+
+      val rawDb = db.openHelper.writableDatabase
+      rawDb.execSQL(
+        "CREATE TRIGGER fail_daylio_retry AFTER INSERT ON entry_photos BEGIN SELECT RAISE(ABORT, 'simulated photo failure'); END;"
+      )
+      try {
+        assertThrows(SQLiteException::class.java) {
+          runBlocking { DaylioImporter.executeMergeImport(preview, db, filesDir) }
+        }
+      } finally {
+        rawDb.execSQL("DROP TRIGGER IF EXISTS fail_daylio_retry")
+      }
+
+      // Physical photo copy must be rolled back (zero orphaned files) and DB entries unchanged while staged photos stay intact for retry
+      assertTrue(File(filesDir, "photos").listFiles().isNullOrEmpty())
+      assertTrue(repository.observeAllEntries().first().isEmpty())
+      assertTrue(preview.stagingDir?.isDirectory == true)
+
+      val retryResult = DaylioImporter.executeMergeImport(preview, db, filesDir)
+      assertEquals(1, retryResult.importedEntries)
+      assertEquals(1, retryResult.importedPhotos)
+      assertEquals(0, retryResult.missingPhotos)
+      val copiedPhotos = File(filesDir, "photos").listFiles().orEmpty()
+      assertEquals(1, copiedPhotos.size)
+      assertTrue(photoBytes.contentEquals(copiedPhotos.single().readBytes()))
+      assertFalse(stagingRoot.listFiles().orEmpty().any { it.name.startsWith("daylio_import_") })
+
+      // Consumed preview must reject duplicate execution
+      assertThrows(IllegalStateException::class.java) {
+        runBlocking { DaylioImporter.executeMergeImport(preview, db, filesDir) }
+      }
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun daylioMergeImport_concurrentCallAndMidImportCloseAreSafe() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_daylio_cas_${System.nanoTime()}").apply { mkdirs() }
+    val stagingRoot = File(testRoot, "staging").apply { mkdirs() }
+    val filesDir = File(testRoot, "files").apply { mkdirs() }
+    try {
+      val daylioJson = """
+        {
+          "version": 15,
+          "customMoods": [{"id": 1, "custom_name": "最高", "mood_group_id": 1}],
+          "tags": [],
+          "assets": [{"id": 77, "checksum": "photo_77", "type": 1, "createdAt": 1700000000000}],
+          "dayEntries": [{
+            "id": 901,
+            "minute": 15, "hour": 10, "day": 16, "month": 10, "year": 2026,
+            "datetime": 0, "mood": 1, "note_title": "CAS", "note": "cas test",
+            "tags": [], "assets": [77], "isFavorite": false
+          }]
+        }
+      """.trimIndent().toByteArray(Charsets.UTF_8)
+      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x42, 0x43)
+      val zipBytes = ByteArrayOutputStream().use { baos ->
+        ZipOutputStream(baos).use { zos ->
+          zos.putNextEntry(ZipEntry("backup.daylio"))
+          zos.write(daylioJson)
+          zos.closeEntry()
+          zos.putNextEntry(ZipEntry("assets/photos/photo_77.jpg"))
+          zos.write(photoBytes)
+          zos.closeEntry()
+        }
+        baos.toByteArray()
+      }
+
+      val existing = DaylioExistingData(
+        entries = repository.observeAllEntries().first(),
+        moods = repository.observeAllMoods().first(),
+        activities = repository.observeAllActivities().first(),
+      )
+      val preview = DaylioImporter.previewImportFromStream(
+        ByteArrayInputStream(zipBytes),
+        existing,
+        DaylioPreviewConfig(stagingRoot = stagingRoot),
+      )
+
+      // Test (a): concurrent executeMergeImport on the same preview executes once and rejects duplicate
+      val outcomes = withContext(Dispatchers.Default) {
+        val d1 = async { runCatching { DaylioImporter.executeMergeImport(preview, db, filesDir) } }
+        val d2 = async { runCatching { DaylioImporter.executeMergeImport(preview, db, filesDir) } }
+        listOf(d1.await(), d2.await())
+      }
+
+      val successes = outcomes.mapNotNull { it.getOrNull() }
+      val failures = outcomes.mapNotNull { it.exceptionOrNull() }
+      assertEquals(1, successes.size)
+      assertEquals(1, failures.size)
+      assertTrue(failures.single() is IllegalStateException)
+      assertEquals(1, successes.single().importedEntries)
+      assertEquals(1, successes.single().importedPhotos)
+      assertEquals(0, successes.single().missingPhotos)
+      assertEquals(1, repository.observeAllEntries().first().size)
+      assertFalse(stagingRoot.listFiles().orEmpty().any { it.name.startsWith("daylio_import_") })
+      val consumedErr = runCatching {
+        DaylioImporter.executeMergeImport(preview, db, filesDir)
+      }.exceptionOrNull()
+      assertTrue(consumedErr is IllegalStateException)
+      assertTrue(consumedErr?.message?.contains("取り込み済み") == true)
+
+      // Test (b): calling preview.close() while RUNNING defers deletion until finishImport(committed = false)
+      val preview2 = DaylioImporter.previewImportFromStream(
+        ByteArrayInputStream(zipBytes),
+        existing,
+        DaylioPreviewConfig(stagingRoot = stagingRoot),
+      )
+      preview2.beginImportOrThrow()
+      preview2.close()
+      assertTrue(preview2.stagingDir?.isDirectory == true)
+      preview2.finishImport(committed = false)
+      assertFalse(stagingRoot.listFiles().orEmpty().any { it.name.startsWith("daylio_import_") })
+
+      // Test (c): CLOSED preview (via close() while IDLE) rejects execution cleanly
+      val preview3 = DaylioImporter.previewImportFromStream(
+        ByteArrayInputStream(zipBytes),
+        existing,
+        DaylioPreviewConfig(stagingRoot = stagingRoot),
+      )
+      preview3.close()
+      val closedErr = runCatching {
+        DaylioImporter.executeMergeImport(preview3, db, filesDir)
+      }.exceptionOrNull()
+      assertTrue(closedErr is IllegalStateException)
+      assertTrue(closedErr?.message?.contains("破棄") == true)
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun backupManager_exactMaxTotalBytesIncompressibleExportsAndImports() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_boundary_${System.nanoTime()}").apply { mkdirs() }
+    val filesDir = File(testRoot, "files").apply { mkdirs() }
+    val workDir = File(testRoot, "backup_work").apply { mkdirs() }
+    try {
+      val moodId = repository.observeActiveMoods().first().first().id
+      val entryId = repository.saveEntry(
+        entryId = null,
+        moodId = moodId,
+        timestampUtc = 1_795_450_000_000L,
+        logicalDate = LocalDate.of(2026, 11, 24),
+        noteTitle = "境界テスト",
+        noteText = "圧縮しにくい写真データ",
+        isFavorite = false,
+        activityIds = emptySet(),
+      )
+      db.entryDao().insertPhotos(
+        listOf(
+          EntryPhotoEntity(
+            entryId = entryId,
+            relativePath = "photos/random_exact.jpg",
+            width = 100,
+            height = 100,
+            sortOrder = 0,
+            createdAt = 1L,
+          )
+        )
+      )
+
+      // Measure exact backup.json byte size (filesDir = null exports metadata JSON only)
+      val jsonZip = ByteArrayOutputStream().also { BackupManager(db, prefsRepo).exportArchiveToStream(it) }.toByteArray()
+      val exactJsonBytes = java.util.zip.ZipInputStream(ByteArrayInputStream(jsonZip)).use { zis ->
+        checkNotNull(zis.nextEntry)
+        zis.readBytes().size.toLong()
+      }
+
+      val maxTotal = 128 * 1024L
+      val tightJsonMax = 32 * 1024L
+      assertTrue(exactJsonBytes < tightJsonMax)
+      val exactPhotoSize = (maxTotal - exactJsonBytes).toInt()
+      assertTrue(exactPhotoSize > 64 * 1024)
+      val incompressiblePhoto = ByteArray(exactPhotoSize).also { SecureRandom().nextBytes(it) }
+      val photoFile = File(filesDir, "photos/random_exact.jpg").apply {
+        parentFile?.mkdirs()
+        writeBytes(incompressiblePhoto)
+      }
+
+      val tightLimits = ArchiveLimits(
+        maxArchiveBytes = 148 * 1024L,
+        maxEntries = 10,
+        maxJsonBytes = tightJsonMax,
+        maxSingleMediaBytes = exactPhotoSize.toLong(),
+        maxTotalBytes = maxTotal,
+      )
+      val backupManager = BackupManager(
+        db,
+        prefsRepo,
+        BackupStorageConfig(
+          filesDir = filesDir,
+          workDir = workDir,
+          importLimits = tightLimits,
+          exportLimits = tightLimits,
+        ),
+      )
+      val encFile = File(testRoot, "tight.moodyou.enc")
+      val pass = "tight-limits-pass".toCharArray()
+      encFile.outputStream().use { out ->
+        backupManager.exportArchiveToStream(out, pass)
+      }
+      assertTrue(encFile.length() <= tightLimits.maxArchiveBytes)
+
+      repository.deleteEntry(entryId)
+      photoFile.delete()
+      val summary = encFile.inputStream().use { input ->
+        backupManager.importFromStream(input, pass, tightLimits)
+      }
+      assertEquals(1, summary.entryCount)
+      assertTrue(incompressiblePhoto.contentEquals(photoFile.readBytes()))
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun backupManager_legacyV1EncryptedFileRestoresEndToEnd() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_v1_e2e_${System.nanoTime()}").apply { mkdirs() }
+    val workDir = File(testRoot, "backup_work").apply { mkdirs() }
+    try {
+      val moodId = repository.observeActiveMoods().first().first().id
+      val entryId = repository.saveEntry(
+        entryId = null,
+        moodId = moodId,
+        timestampUtc = 1_795_460_000_000L,
+        logicalDate = LocalDate.of(2026, 11, 24),
+        noteTitle = "LegacyV1",
+        noteText = "互換復元テスト",
+        isFavorite = true,
+        activityIds = emptySet(),
+      )
+      val backupManager = BackupManager(db, prefsRepo, BackupStorageConfig(workDir = workDir))
+      val zipOut = ByteArrayOutputStream()
+      backupManager.exportZipToStream(zipOut)
+      val pass = "v1-compat-pass".toCharArray()
+      val v1File = File(testRoot, "legacy.moodyou.enc").apply {
+        writeBytes(BackupCrypto.encryptV1(zipOut.toByteArray(), pass))
+      }
+
+      repository.deleteEntry(entryId)
+      assertTrue(repository.observeAllEntries().first().isEmpty())
+
+      val restored = backupManager.importFromFile(v1File, pass)
+      assertEquals(1, restored.entryCount)
+      assertEquals("LegacyV1", repository.observeAllEntries().first().single().entry.noteTitle)
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun daylioImport_preservesPngExtensionLookupJpegAndPrunesUnusedStaging() = runTest {
+    repository.ensureInitialized()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val testRoot = File(context.cacheDir, "h9_daylio_media_${System.nanoTime()}").apply { mkdirs() }
+    val stagingRoot = File(testRoot, "staging").apply { mkdirs() }
+    val filesDir = File(testRoot, "files").apply { mkdirs() }
+    try {
+      val moodId = repository.observeActiveMoods().first().first().id
+      val zone = java.time.ZoneId.systemDefault()
+      val dupDate = LocalDate.of(2026, 11, 20)
+      val dupTs = dupDate.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+      repository.saveEntry(
+        entryId = null,
+        moodId = moodId,
+        timestampUtc = dupTs,
+        logicalDate = dupDate,
+        noteTitle = "Dup",
+        noteText = "already exists",
+        isFavorite = false,
+        activityIds = emptySet(),
+      )
+
+      val daylioJson = """
+        {
+          "version": 15,
+          "customMoods": [{"id": 1, "custom_name": "最高", "mood_group_id": 1}],
+          "tags": [],
+          "assets": [
+            {"id": 10, "checksum": "dup_chk", "type": 1, "createdAt": 1700000000000},
+            {"id": 11, "checksum": "png_chk", "type": 1, "createdAt": 1700000000000},
+            {"id": 12, "checksum": "jpeg_chk", "type": 1, "createdAt": 1700000000000}
+          ],
+          "dayEntries": [
+            {
+              "id": 100,
+              "minute": 0, "hour": 9, "day": 20, "month": 10, "year": 2026,
+              "datetime": $dupTs, "mood": 1, "note_title": "Dup", "note": "already exists",
+              "tags": [], "assets": [10], "isFavorite": false
+            },
+            {
+              "id": 101,
+              "minute": 30, "hour": 14, "day": 21, "month": 10, "year": 2026,
+              "datetime": 0, "mood": 1, "note_title": "New", "note": "with png and jpeg",
+              "tags": [], "assets": [11, 12], "isFavorite": false
+            }
+          ]
+        }
+      """.trimIndent().toByteArray(Charsets.UTF_8)
+
+      val zipBytes = ByteArrayOutputStream().use { baos ->
+        ZipOutputStream(baos).use { zos ->
+          zos.putNextEntry(ZipEntry("backup.daylio"))
+          zos.write(daylioJson)
+          zos.closeEntry()
+          zos.putNextEntry(ZipEntry("assets/photos/dup_chk.jpg"))
+          zos.write(byteArrayOf(1, 2, 3))
+          zos.closeEntry()
+          zos.putNextEntry(ZipEntry("assets/photos/png_chk.png"))
+          zos.write(byteArrayOf(4, 5, 6))
+          zos.closeEntry()
+          zos.putNextEntry(ZipEntry("assets/photos/jpeg_chk.jpeg"))
+          zos.write(byteArrayOf(7, 8, 9))
+          zos.closeEntry()
+        }
+        baos.toByteArray()
+      }
+
+      val existing = DaylioExistingData(
+        entries = repository.observeAllEntries().first(),
+        moods = repository.observeAllMoods().first(),
+        activities = repository.observeAllActivities().first(),
+      )
+      val preview = DaylioImporter.previewImportFromStream(
+        ByteArrayInputStream(zipBytes),
+        existing,
+        DaylioPreviewConfig(stagingRoot = stagingRoot),
+      )
+      assertEquals(1, preview.duplicateSkippedCount)
+      assertEquals(1, preview.newEntriesCount)
+      assertEquals(2, preview.photoCount)
+
+      val stagedFiles = File(preview.stagingDir, "photos").listFiles().orEmpty()
+      assertEquals(2, stagedFiles.size)
+      assertTrue(stagedFiles.any { it.name.endsWith(".png") })
+      assertTrue(stagedFiles.any { it.name.endsWith(".jpg") })
+
+      val result = DaylioImporter.executeMergeImport(preview, db, filesDir)
+      assertEquals(1, result.importedEntries)
+      assertEquals(2, result.importedPhotos)
+      assertEquals(0, result.missingPhotos)
+      val importedEntry = repository.observeAllEntries().first().first { it.entry.noteTitle == "New" }
+      assertEquals(2, importedEntry.photos.size)
+      val sortedPhotos = importedEntry.photos.sortedBy { it.sortOrder }
+      assertTrue(sortedPhotos[0].relativePath.endsWith(".png"))
+      assertTrue(sortedPhotos[1].relativePath.endsWith(".jpg"))
+    } finally {
+      testRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun backupManager_exportArchiveValidatesBeforeOpeningStreamAndWarnsLocalLimit() = runTest {
+    repository.ensureInitialized()
+    val moodId = repository.observeActiveMoods().first().first().id
+    repository.saveEntry(
+      entryId = null,
+      moodId = moodId,
+      timestampUtc = 1_795_470_000_000L,
+      logicalDate = LocalDate.of(2026, 11, 25),
+      noteTitle = "ExportOrder",
+      noteText = "ストリームを開封する前に上限検証を行うテスト",
+      isFavorite = false,
+      activityIds = emptySet(),
+    )
+
+    val failingExportManager = BackupManager(
+      db,
+      prefsRepo,
+      BackupStorageConfig(exportLimits = ArchiveLimits(maxJsonBytes = 64L)),
+    )
+    var openedOnFailure = false
+    val limitErr = runCatching {
+      failingExportManager.exportArchive {
+        openedOnFailure = true
+        ByteArrayOutputStream()
+      }
+    }.exceptionOrNull()
+    assertTrue(limitErr is ArchiveLimitExceededException)
+    assertFalse(openedOnFailure)
+
+    val warningExportManager = BackupManager(
+      db,
+      prefsRepo,
+      BackupStorageConfig(
+        importLimits = ArchiveLimits(maxJsonBytes = 64L),
+        exportLimits = ArchiveLimits.EXPORT_DEFAULT,
+      ),
+    )
+    var openedOnSuccess = false
+    val result = warningExportManager.exportArchive {
+      openedOnSuccess = true
+      ByteArrayOutputStream()
+    }
+    assertTrue(openedOnSuccess)
+    assertEquals(1, result.entryCount)
+    assertTrue(result.exceedsLocalRestoreLimit)
   }
 }

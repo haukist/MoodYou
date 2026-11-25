@@ -1,5 +1,6 @@
 package io.github.haukist.moodyou.ui.screens.more
 
+import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -29,36 +30,46 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.importer.DaylioImportPreview
 import io.github.haukist.moodyou.data.importer.DaylioImportResult
 import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DaylioImportScreen(
-  onPreviewImport: suspend (ByteArray) -> DaylioImportPreview,
+  preview: DaylioImportPreview?,
+  isImporting: Boolean,
+  onPreviewImport: suspend (Uri) -> DaylioImportPreview,
+  onClearPreview: () -> Unit,
   onExecuteMergeImport: suspend (DaylioImportPreview) -> DaylioImportResult,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
-  val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
-  var selectedFileName by remember { mutableStateOf<String?>(null) }
-  var preview by remember { mutableStateOf<DaylioImportPreview?>(null) }
+  var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
   var result by remember { mutableStateOf<DaylioImportResult?>(null) }
   var isBusy by remember { mutableStateOf(false) }
+  val busyOrImporting = isBusy || isImporting
+
+  LaunchedEffect(preview, busyOrImporting) {
+    if (preview == null && !busyOrImporting) {
+      selectedFileName = null
+    }
+  }
 
   val launchFilePicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.OpenDocument(),
@@ -68,18 +79,18 @@ fun DaylioImportScreen(
     if (uri != null) {
       isBusy = true
       result = null
+      onClearPreview()
       scope.launch {
-        runCatching {
-          val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("ファイルを読み込めませんでした")
+        try {
           selectedFileName = uri.lastPathSegment
-          onPreviewImport(bytes)
-        }.onSuccess { parsed ->
-          preview = parsed
-        }.onFailure { err ->
+          onPreviewImport(uri)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("ファイル解析に失敗しました: ${err.message}")
+        } finally {
+          isBusy = false
         }
-        isBusy = false
       }
     }
   }
@@ -126,7 +137,7 @@ fun DaylioImportScreen(
             )
             FilledTonalButton(
               onClick = { launchFilePicker(arrayOf("*/*")) },
-              enabled = !isBusy,
+              enabled = !busyOrImporting,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Icon(Icons.Rounded.FileUpload, contentDescription = null)
@@ -182,19 +193,21 @@ fun DaylioImportScreen(
                 onClick = {
                   isBusy = true
                   scope.launch {
-                    runCatching { onExecuteMergeImport(p) }
-                      .onSuccess { res ->
-                        result = res
-                        preview = null
-                        onShowMessage("取り込み完了：${res.importedEntries}件を追加しました")
-                      }
-                      .onFailure { err ->
-                        onShowMessage("取り込み失敗: ${err.message}")
-                      }
-                    isBusy = false
+                    try {
+                      val res = onExecuteMergeImport(p)
+                      result = res
+                      val suffix = if (res.missingPhotos > 0) "（写真 ${res.missingPhotos}枚を読み込めませんでした）" else ""
+                      onShowMessage("取り込み完了：${res.importedEntries}件を追加しました$suffix")
+                    } catch (e: CancellationException) {
+                      throw e
+                    } catch (err: Exception) {
+                      onShowMessage("取り込み失敗: ${err.message}")
+                    } finally {
+                      isBusy = false
+                    }
                   }
                 },
-                enabled = !isBusy && p.newEntriesCount > 0,
+                enabled = !busyOrImporting && p.newEntriesCount > 0,
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(50.dp),
@@ -231,8 +244,9 @@ fun DaylioImportScreen(
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
+                val missingText = if (res.missingPhotos > 0) " / 写真欠落 ${res.missingPhotos}" else ""
                 Text(
-                  text = "記録 +${res.importedEntries}件 / 重複スキップ ${res.skippedDuplicates}件 / 新規気分 +${res.createdMoods} / 新規活動 +${res.createdActivities} / 写真 +${res.importedPhotos}",
+                  text = "記録 +${res.importedEntries}件 / 重複スキップ ${res.skippedDuplicates}件 / 新規気分 +${res.createdMoods} / 新規活動 +${res.createdActivities} / 写真 +${res.importedPhotos}$missingText",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
