@@ -467,22 +467,6 @@ class MoodYouRepository internal constructor(
       addAll(milestoneDao.findReferencedCoverPhotoPaths(paths))
     }
 
-  // Quick 1-tap mood log (used by QuickMoodWidget when instant mode is enabled)
-  suspend fun createQuickEntryForMood(moodId: Long): Long {
-    val now = System.currentTimeMillis()
-    val prefsToday = LocalDate.now()
-    return saveEntry(
-      entryId = null,
-      moodId = moodId,
-      timestampUtc = now,
-      logicalDate = prefsToday,
-      noteTitle = "",
-      noteText = "",
-      isFavorite = false,
-      activityIds = emptySet(),
-    )
-  }
-
   companion object {
     private const val TAG = "MoodYouRepository"
   }

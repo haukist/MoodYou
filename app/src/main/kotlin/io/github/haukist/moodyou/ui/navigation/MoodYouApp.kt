@@ -630,8 +630,6 @@ fun MoodYouApp(
         )
 
         MoodYouRoute.Widgets -> WidgetsScreen(
-          widgetQuickLogInstant = preferences.widgetQuickLogInstant,
-          onQuickLogInstantChange = viewModel::setWidgetQuickLogInstant,
           onShowMessage = showSnackbarMessage,
           onBack = { navigateBackFrom(entry.id) },
         )

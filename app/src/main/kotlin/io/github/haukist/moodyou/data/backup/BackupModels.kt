@@ -181,5 +181,4 @@ data class BackupPreferences(
   val customPaletteHexes: List<Long> = emptyList(),
   val excludedMemoryMoodGroups: Set<Int> = emptySet(),
   val memoriesNotificationEnabled: Boolean = false,
-  val widgetQuickLogInstant: Boolean = false,
 )

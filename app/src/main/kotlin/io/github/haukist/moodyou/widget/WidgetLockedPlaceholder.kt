@@ -9,12 +9,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
-import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
@@ -34,7 +32,6 @@ import io.github.haukist.moodyou.domain.PinCredentialStatus
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
 import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -48,26 +45,6 @@ internal fun mainActivityIntent(
   if (!targetRoute.isNullOrBlank()) {
     putExtra(NotificationHelper.EXTRA_TARGET_ROUTE, targetRoute)
   }
-}
-
-internal suspend fun handleLockedWidgetAction(
-  context: Context,
-  glanceId: GlanceId,
-  widget: GlanceAppWidget,
-): Boolean {
-  val app = context.applicationContext as? MoodYouApplication ?: return true
-  val isPinProtected = try {
-    app.preferencesRepository.readPinCredentialsStrict().status != PinCredentialStatus.DISABLED
-  } catch (e: CancellationException) {
-    throw e
-  } catch (_: Exception) {
-    true
-  }
-  if (!isPinProtected) {
-    return false
-  }
-  runCatching { widget.update(context, glanceId) }
-  return true
 }
 
 @Composable

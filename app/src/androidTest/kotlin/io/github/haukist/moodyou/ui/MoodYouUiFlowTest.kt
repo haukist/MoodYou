@@ -253,7 +253,7 @@ class MoodYouUiFlowTest {
     composeRule.onNodeWithTag("more_list").performScrollToNode(hasText("Year in Pixels"))
     composeRule.onNodeWithText("ホーム画面ウィジェット").performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) {
-      composeRule.onAllNodesWithText("クイック気分ウィジェットを1タップ即時記録").fetchSemanticsNodes().isNotEmpty()
+      composeRule.onAllNodesWithText("クイック気分入力 (4×1)").fetchSemanticsNodes().isNotEmpty()
     }
   }
 }

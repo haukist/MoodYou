@@ -579,13 +579,6 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { prefsRepo.setMemoriesNotificationEnabled(enabled) }
   }
 
-  fun setWidgetQuickLogInstant(instant: Boolean) {
-    viewModelScope.launch {
-      prefsRepo.setWidgetQuickLogInstant(instant)
-      MoodYouWidgetUpdater.refreshAll(app)
-    }
-  }
-
   // Milestones
   fun saveMilestone(milestone: MilestoneEntity) {
     if (milestone.title.isBlank()) return

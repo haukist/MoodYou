@@ -29,7 +29,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -47,8 +46,6 @@ import io.github.haukist.moodyou.widget.QuickMoodWidgetReceiver
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WidgetsScreen(
-  widgetQuickLogInstant: Boolean,
-  onQuickLogInstantChange: (Boolean) -> Unit,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
@@ -73,42 +70,6 @@ fun WidgetsScreen(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      item(key = "widget_behavior_card") {
-        Surface(
-          shape = RoundedCornerShape(28.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "クイック気分ウィジェットを1タップ即時記録",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = if (widgetQuickLogInstant) {
-                  "現在: アプリを開かずにタップ直後その場で保存"
-                } else {
-                  "現在: 選択した気分を入力済みにしてエディタを起動"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(
-              checked = widgetQuickLogInstant,
-              onCheckedChange = onQuickLogInstantChange,
-            )
-          }
-        }
-      }
-
       item(key = "widget_quick_mood") {
         WidgetShowcaseCard(
           icon = Icons.Rounded.Mood,

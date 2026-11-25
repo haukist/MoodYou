@@ -505,7 +505,7 @@ fun MoreScreen(
           SettingsLinkRow(
             icon = Icons.Rounded.Widgets,
             title = "ホーム画面ウィジェット",
-            subtitle = "ウィジェット追加＆1タップ即時記録設定",
+            subtitle = "ウィジェットの種類とホーム画面への追加",
             onClick = onOpenWidgets,
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

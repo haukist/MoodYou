@@ -155,7 +155,6 @@ class BackupManager(
         customPaletteHexes = prefs.customPaletteHexes,
         excludedMemoryMoodGroups = prefs.excludedMemoryMoodGroups,
         memoriesNotificationEnabled = prefs.memoriesNotificationEnabled,
-        widgetQuickLogInstant = prefs.widgetQuickLogInstant,
       ),
       scales = scaleDao.getAllScales().map {
         BackupScale(
@@ -482,7 +481,6 @@ class BackupManager(
         customPaletteHexes = payload.preferences.customPaletteHexes,
         excludedMemoryMoodGroups = payload.preferences.excludedMemoryMoodGroups,
         memoriesNotificationEnabled = payload.preferences.memoriesNotificationEnabled,
-        widgetQuickLogInstant = payload.preferences.widgetQuickLogInstant,
       )
       true
     } catch (_: IOException) {

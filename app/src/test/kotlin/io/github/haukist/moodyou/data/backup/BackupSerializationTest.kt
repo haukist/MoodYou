@@ -74,7 +74,6 @@ class BackupSerializationTest {
         customPaletteHexes = listOf(0xFF00B894L, 0xFF6CC24AL, 0xFF3F9BF2L, 0xFFFF9F43L, 0xFFEE5253L),
         excludedMemoryMoodGroups = setOf(1, 2),
         memoriesNotificationEnabled = true,
-        widgetQuickLogInstant = true,
       ),
       scales = listOf(
         BackupScale(1L, "エネルギー", "tired", "TEXT_5", "[\"低\",\"高\"]", 0, false)
@@ -139,6 +138,5 @@ class BackupSerializationTest {
     assertEquals(0, decoded.milestones.size)
     assertEquals(false, decoded.preferences.amoledDark)
     assertEquals(emptySet<Int>(), decoded.preferences.excludedMemoryMoodGroups)
-    assertEquals(false, decoded.preferences.widgetQuickLogInstant)
   }
 }

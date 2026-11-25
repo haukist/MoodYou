@@ -103,7 +103,6 @@ data class UserPreferences(
   val biometricEnabled: Boolean = false,
   val excludedMemoryMoodGroups: Set<Int> = emptySet(),
   val memoriesNotificationEnabled: Boolean = false,
-  val widgetQuickLogInstant: Boolean = false,
   val autoBackupFolderUri: String? = null,
   val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.OFF,
   val autoBackupEncryptEnabled: Boolean = false,
@@ -143,7 +142,6 @@ class UserPreferencesRepository(
     val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
     val EXCLUDED_MEMORY_MOOD_GROUPS = stringPreferencesKey("excluded_memory_mood_groups")
     val MEMORIES_NOTIFICATION_ENABLED = booleanPreferencesKey("memories_notification_enabled")
-    val WIDGET_QUICK_LOG_INSTANT = booleanPreferencesKey("widget_quick_log_instant")
     val HAS_CREATED_BACKUP = booleanPreferencesKey("has_created_backup")
   }
 
@@ -241,7 +239,6 @@ class UserPreferencesRepository(
       biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
       excludedMemoryMoodGroups = decodeExcludedMoodGroups(prefs[Keys.EXCLUDED_MEMORY_MOOD_GROUPS]),
       memoriesNotificationEnabled = prefs[Keys.MEMORIES_NOTIFICATION_ENABLED] ?: false,
-      widgetQuickLogInstant = prefs[Keys.WIDGET_QUICK_LOG_INSTANT] ?: false,
       autoBackupFolderUri = devicePrefs[DeviceKeys.AUTO_BACKUP_FOLDER_URI],
       autoBackupFrequency = enumValueOrDefault(devicePrefs[DeviceKeys.AUTO_BACKUP_FREQUENCY], AutoBackupFrequency.OFF),
       autoBackupEncryptEnabled = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPT_ENABLED] ?: false,
@@ -398,10 +395,6 @@ class UserPreferencesRepository(
     dataStore.edit { it[Keys.MEMORIES_NOTIFICATION_ENABLED] = enabled }
   }
 
-  suspend fun setWidgetQuickLogInstant(instant: Boolean) {
-    dataStore.edit { it[Keys.WIDGET_QUICK_LOG_INSTANT] = instant }
-  }
-
   suspend fun setAutoBackupFolderUri(uri: String?) {
     deviceDataStore.edit {
       if (uri.isNullOrBlank()) {
@@ -460,7 +453,6 @@ class UserPreferencesRepository(
     customPaletteHexes: List<Long> = emptyList(),
     excludedMemoryMoodGroups: Set<Int> = emptySet(),
     memoriesNotificationEnabled: Boolean = false,
-    widgetQuickLogInstant: Boolean = false,
   ) {
     val sanitizedExcluded = excludedMemoryMoodGroups.filter { it in 1..5 }.toSet()
     dataStore.edit { prefs ->
@@ -477,7 +469,6 @@ class UserPreferencesRepository(
         prefs[Keys.EXCLUDED_MEMORY_MOOD_GROUPS] = sanitizedExcluded.sorted().joinToString(",")
       }
       prefs[Keys.MEMORIES_NOTIFICATION_ENABLED] = memoriesNotificationEnabled
-      prefs[Keys.WIDGET_QUICK_LOG_INSTANT] = widgetQuickLogInstant
     }
   }
 

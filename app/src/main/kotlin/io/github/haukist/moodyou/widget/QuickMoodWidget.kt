@@ -1,8 +1,6 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
-import android.database.sqlite.SQLiteException
-import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
@@ -13,14 +11,10 @@ import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -48,12 +42,9 @@ import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
 import kotlinx.coroutines.flow.first
 
-private val PARAM_MOOD_ID = ActionParameters.Key<Long>("mood_id")
-
 private data class QuickMoodWidgetData(
   val palette: MoodPaletteColors,
   val fiveTierMoods: List<MoodEntity>,
-  val instantLog: Boolean,
 )
 
 // Full layout (header + labelled faces) needs roughly this much height; below it the header is
@@ -101,7 +92,6 @@ class QuickMoodWidget : GlanceAppWidget() {
     return QuickMoodWidgetData(
       palette = palette,
       fiveTierMoods = fiveTierMoods,
-      instantLog = prefs.widgetQuickLogInstant,
     )
   }
 }
@@ -138,28 +128,14 @@ private fun QuickMoodWidgetContent(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (showHeader) {
-        Row(
-          modifier = GlanceModifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "今の気分は？",
-            style = TextStyle(
-              color = GlanceTheme.colors.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-            ),
-            modifier = GlanceModifier.defaultWeight(),
-          )
-          Text(
-            text = if (data.instantLog) "1タップ記録" else "エディタ起動",
-            style = TextStyle(
-              color = GlanceTheme.colors.primary,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-            ),
-          )
-        }
+        Text(
+          text = "今の気分は？",
+          style = TextStyle(
+            color = GlanceTheme.colors.onSurface,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
         Spacer(GlanceModifier.height(8.dp))
       }
       Row(
@@ -173,20 +149,14 @@ private fun QuickMoodWidgetContent(
             colorArgb = data.palette.colorForLevel(mood.groupId).toArgb(),
             sizePx = 96,
           )
-          val clickAction = if (data.instantLog) {
-            actionRunCallback<QuickMoodActionCallback>(
-              actionParametersOf(PARAM_MOOD_ID to mood.id)
-            )
-          } else {
-            val intent = mainActivityIntent(context).apply {
-              // Extras are ignored by Intent.filterEquals(); a per-mood identifier keeps each
-              // button's PendingIntent distinct so they cannot collapse onto the last mood.
-              identifier = "quick_mood_${mood.id}"
-              putExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, true)
-              putExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID, mood.id)
-            }
-            actionStartActivity(intent)
+          val intent = mainActivityIntent(context).apply {
+            // Extras are ignored by Intent.filterEquals(); a per-mood identifier keeps each
+            // button's PendingIntent distinct so they cannot collapse onto the last mood.
+            identifier = "quick_mood_${mood.id}"
+            putExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, true)
+            putExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID, mood.id)
           }
+          val clickAction = actionStartActivity(intent)
           Column(
             modifier = GlanceModifier
               .defaultWeight()
@@ -213,34 +183,6 @@ private fun QuickMoodWidgetContent(
             }
           }
         }
-      }
-    }
-  }
-}
-
-class QuickMoodActionCallback : ActionCallback {
-  override suspend fun onAction(
-    context: Context,
-    glanceId: GlanceId,
-    parameters: ActionParameters,
-  ) {
-    val moodId = parameters[PARAM_MOOD_ID] ?: return
-    if (handleLockedWidgetAction(context, glanceId, QuickMoodWidget())) return
-    val app = context.applicationContext as MoodYouApplication
-    WidgetActionGuard.shared.runExclusive("quick_mood") {
-      try {
-        DefaultSeedData.ensureSeeded(app.database)
-        // The widget may still show a mood that was archived/removed or replaced by a restore.
-        val moodStillActive = app.database.moodDao().getActiveMoods().any { it.id == moodId }
-        if (moodStillActive) {
-          app.repository.createQuickEntryForMood(moodId)
-        } else {
-          Log.w(WIDGET_ACTION_TAG, "Ignoring quick mood tap for stale mood id")
-        }
-      } catch (e: SQLiteException) {
-        Log.w(WIDGET_ACTION_TAG, "Quick mood entry rejected by database", e)
-      } finally {
-        MoodYouWidgetUpdater.refreshAll(context)
       }
     }
   }
