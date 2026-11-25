@@ -1,8 +1,11 @@
 package io.github.haukist.moodyou.data.media
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -58,8 +61,11 @@ object MediaStorageHelper {
     runCatching {
       val resolver = context.contentResolver
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+      decodeFromUri(resolver, uri, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        Log.w(TAG, "Could not read bounds of imported photo (mime=${bounds.outMimeType})")
+        return@withContext null
+      }
 
       var sampleSize = 1
       val maxOrig = maxOf(bounds.outWidth, bounds.outHeight)
@@ -78,9 +84,10 @@ object MediaStorageHelper {
       } ?: ExifInterface.ORIENTATION_NORMAL
 
       val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-      val decoded = resolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, decodeOpts)
-      } ?: return@withContext null
+      val decoded = decodeFromUri(resolver, uri, decodeOpts) ?: run {
+        Log.w(TAG, "Failed to decode imported photo (mime=${bounds.outMimeType})")
+        return@withContext null
+      }
 
       // Track every intermediate bitmap so native pixel memory is released even when a transform,
       // compression, or file write throws midway.
@@ -90,8 +97,11 @@ object MediaStorageHelper {
       try {
         val rotated = applyExifOrientation(decoded, orientation)
         if (rotated !== decoded) intermediates += rotated
-        val finalBitmap = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
-        if (finalBitmap !== rotated) intermediates += finalBitmap
+        val scaled = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
+        if (scaled !== rotated) intermediates += scaled
+        // JPEG has no alpha channel: transparent pixels (GIF/PNG/WebP stickers) would turn black.
+        val finalBitmap = flattenOntoWhiteIfNeeded(scaled)
+        if (finalBitmap !== scaled) intermediates += finalBitmap
 
         val dir = File(context.filesDir, PHOTOS_DIR).apply { mkdirs() }
         val filename = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
@@ -154,6 +164,39 @@ object MediaStorageHelper {
         ExifInterface.ORIENTATION_NORMAL,
       )
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+  /**
+   * Decodes [uri] through a seekable file descriptor when the provider offers one, falling back to
+   * a plain stream. Skia's GIF codec fails to produce pixels for some GIFs when fed a non-seekable
+   * stream ("codec->getAndroidPixels() failed"), while the same files decode fine from a descriptor.
+   */
+  private fun decodeFromUri(
+    resolver: ContentResolver,
+    uri: Uri,
+    options: BitmapFactory.Options,
+  ): Bitmap? {
+    val fromDescriptor = runCatching {
+      resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+        BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor, null, options)
+      }
+    }.onFailure { Log.w(TAG, "File-descriptor decode unavailable; falling back to stream", it) }
+    if (fromDescriptor.isSuccess) {
+      val bitmap = fromDescriptor.getOrNull()
+      val boundsRead = options.inJustDecodeBounds && options.outWidth > 0 && options.outHeight > 0
+      if (bitmap != null || boundsRead) return bitmap
+    }
+    return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+  }
+
+  private fun flattenOntoWhiteIfNeeded(bitmap: Bitmap): Bitmap {
+    if (!bitmap.hasAlpha()) return bitmap
+    val opaque = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+    Canvas(opaque).apply {
+      drawColor(Color.WHITE)
+      drawBitmap(bitmap, 0f, 0f, null)
+    }
+    return opaque
+  }
 
   private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
     val maxSide = maxOf(bitmap.width, bitmap.height)
