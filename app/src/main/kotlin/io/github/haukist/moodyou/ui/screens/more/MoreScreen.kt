@@ -117,7 +117,6 @@ import io.github.haukist.moodyou.ui.theme.springPressScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -178,7 +177,7 @@ fun MoreScreen(
   pinBindings: PinSettingsBindings,
   onBiometricChange: (Boolean) -> Unit,
   onExportBackupUri: suspend (Uri, CharArray?) -> BackupExportResult,
-  onExportCsv: suspend (OutputStream) -> Int,
+  onExportCsv: suspend (Uri) -> Int,
   onShareCsv: suspend () -> Pair<Uri, Int>,
   onShowMessage: (String) -> Unit,
   bottomContentPadding: PaddingValues,
@@ -321,13 +320,12 @@ fun MoreScreen(
   ) { uri ->
     if (uri != null) {
       scope.launch {
-        runCatching {
-          context.contentResolver.openOutputStream(uri)?.use { stream ->
-            onExportCsv(stream)
-          } ?: error("CSV出力ストリームを開けませんでした")
-        }.onSuccess { count ->
+        try {
+          val count = onExportCsv(uri)
           onShowMessage("CSVを保存しました（${count}件）")
-        }.onFailure { err ->
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("CSV出力に失敗しました: ${err.message}")
         }
       }

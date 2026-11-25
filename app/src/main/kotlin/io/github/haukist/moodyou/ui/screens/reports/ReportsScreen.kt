@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,9 +55,14 @@ import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.preferences.WeekStartDay
 import io.github.haukist.moodyou.domain.AdvancedStatsCalculator
 import io.github.haukist.moodyou.domain.LogicalDateHelper
+import io.github.haukist.moodyou.domain.MonthlyReportSummary
+import io.github.haukist.moodyou.domain.WeeklyReportSummary
+import io.github.haukist.moodyou.domain.YearlyReportSummary
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.MoodBadge
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -69,6 +76,39 @@ private enum class ReportPeriod(val label: String) {
   MONTHLY("月次"),
   YEARLY("年次"),
 }
+
+private data class ReportKey(
+  val period: ReportPeriod,
+  val weekStart: LocalDate,
+  val month: YearMonth,
+  val year: Int,
+  val startOfWeek: WeekStartDay,
+)
+
+private sealed interface ReportData {
+  data class Weekly(val summary: WeeklyReportSummary) : ReportData
+  data class Monthly(val summary: MonthlyReportSummary) : ReportData
+  data class Yearly(val summary: YearlyReportSummary) : ReportData
+}
+
+private data class KeyedReport(val key: ReportKey, val data: ReportData)
+
+private fun computeReport(entries: List<EntryWithDetails>, key: ReportKey): ReportData =
+  when (key.period) {
+    ReportPeriod.WEEKLY -> ReportData.Weekly(
+      AdvancedStatsCalculator.calculateWeeklyReport(
+        entries = entries,
+        weekStart = key.weekStart,
+        startOfWeek = key.startOfWeek,
+      )
+    )
+    ReportPeriod.MONTHLY -> ReportData.Monthly(
+      AdvancedStatsCalculator.calculateMonthlyReport(entries, key.month)
+    )
+    ReportPeriod.YEARLY -> ReportData.Yearly(
+      AdvancedStatsCalculator.calculateYearlyReport(entries, key.year)
+    )
+  }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -96,6 +136,16 @@ fun ReportsScreen(
     ReportPeriod.WEEKLY -> currentWeekStart to currentWeekStart.plusDays(6)
     ReportPeriod.MONTHLY -> currentMonth.atDay(1) to currentMonth.atEndOfMonth()
     ReportPeriod.YEARLY -> LocalDate.of(currentYear, 1, 1) to LocalDate.of(currentYear, 12, 31)
+  }
+
+  // Full-history aggregation can take tens of milliseconds; compute it off the main thread and
+  // only render a result whose inputs match the currently selected period.
+  val reportKey = ReportKey(period, currentWeekStart, currentMonth, currentYear, startOfWeek)
+  val report by produceState<KeyedReport?>(initialValue = null, allEntries, reportKey) {
+    val computed = withContext(Dispatchers.Default) {
+      computeReport(allEntries, reportKey)
+    }
+    value = KeyedReport(reportKey, computed)
   }
 
   val palette = LocalMoodPalette.current
@@ -189,13 +239,22 @@ fun ReportsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        when (period) {
-          ReportPeriod.WEEKLY -> {
-            val summary = AdvancedStatsCalculator.calculateWeeklyReport(
-              entries = allEntries,
-              weekStart = currentWeekStart,
-              startOfWeek = startOfWeek,
-            )
+        when (val data = report?.takeIf { it.key == reportKey }?.data) {
+          null -> {
+            item(key = "report_loading") {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                CircularProgressIndicator()
+              }
+            }
+          }
+
+          is ReportData.Weekly -> {
+            val summary = data.summary
             item {
               ReportMetricGridCard(
                 entryCount = summary.entryCount,
@@ -280,8 +339,8 @@ fun ReportsScreen(
             }
           }
 
-          ReportPeriod.MONTHLY -> {
-            val summary = AdvancedStatsCalculator.calculateMonthlyReport(allEntries, currentMonth)
+          is ReportData.Monthly -> {
+            val summary = data.summary
             item {
               ReportMetricGridCard(
                 entryCount = summary.entryCount,
@@ -303,8 +362,8 @@ fun ReportsScreen(
             }
           }
 
-          ReportPeriod.YEARLY -> {
-            val summary = AdvancedStatsCalculator.calculateYearlyReport(allEntries, currentYear)
+          is ReportData.Yearly -> {
+            val summary = data.summary
             item {
               ReportMetricGridCard(
                 entryCount = summary.entryCount,

@@ -123,6 +123,11 @@ fun StatsScreen(
   val oftenTogether = remember(monthEntries) {
     AdvancedStatsCalculator.calculateOftenTogether(monthEntries, minPairCount = 2).take(6)
   }
+  val scaleSeries = remember(scales, monthEntries, yearMonth) {
+    scales.map { scale ->
+      scale to AdvancedStatsCalculator.calculateMonthlyScaleSeries(monthEntries, scale.id, yearMonth)
+    }
+  }
   val moodLabels = remember(moods) {
     (5 downTo 1).associateWith { tier ->
       moods.firstOrNull { it.groupId == tier && it.isDefault }?.name
@@ -745,8 +750,7 @@ fun StatsScreen(
       }
 
       // Scale Monthly Charts
-      scales.forEach { scale ->
-        val series = AdvancedStatsCalculator.calculateMonthlyScaleSeries(monthEntries, scale.id, yearMonth)
+      scaleSeries.forEach { (scale, series) ->
         if (series.isNotEmpty()) {
           item(key = "scale_chart_${scale.id}") {
             val lineColor = MaterialTheme.colorScheme.primary

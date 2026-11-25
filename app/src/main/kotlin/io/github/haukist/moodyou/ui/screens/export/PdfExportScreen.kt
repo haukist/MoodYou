@@ -57,7 +57,6 @@ import io.github.haukist.moodyou.ui.components.rememberExternalActivityStarter
 import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -79,7 +78,7 @@ fun PdfExportScreen(
   initialStartDate: LocalDate,
   initialEndDate: LocalDate,
   initialPeriodLabel: String,
-  onExportPdfStream: suspend (OutputStream, PdfExportOptions) -> Int,
+  onExportPdf: suspend (android.net.Uri, PdfExportOptions) -> Int,
   onPreparePdfShare: suspend (PdfExportOptions) -> Pair<android.net.Uri, Int>,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
@@ -129,16 +128,16 @@ fun PdfExportScreen(
     if (uri != null) {
       isBusy = true
       scope.launch {
-        runCatching {
-          context.contentResolver.openOutputStream(uri)?.use { stream ->
-            onExportPdfStream(stream, currentOptions)
-          } ?: error("PDF出力ストリームを開けませんでした")
-        }.onSuccess { count ->
+        try {
+          val count = onExportPdf(uri, currentOptions)
           onShowMessage("PDFレポートを保存しました（記録 ${count}件）")
-        }.onFailure { err ->
+        } catch (e: CancellationException) {
+          throw e
+        } catch (err: Exception) {
           onShowMessage("PDF生成に失敗しました: ${err.message}")
+        } finally {
+          isBusy = false
         }
-        isBusy = false
       }
     }
   }

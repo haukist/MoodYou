@@ -263,7 +263,6 @@ internal fun MoreTabHost(
   bottomContentPadding: PaddingValues,
   callbacks: HostCallbacks,
 ) {
-  val context = LocalContext.current
   val reminders by viewModel.reminders.collectAsStateWithLifecycle()
   val isUpdatingAutoBackupEncryption by
     viewModel.isUpdatingAutoBackupEncryption.collectAsStateWithLifecycle()
@@ -286,8 +285,8 @@ internal fun MoreTabHost(
     ),
     onBiometricChange = viewModel::setBiometricEnabled,
     onExportBackupUri = viewModel::exportBackupToUri,
-    onExportCsv = viewModel::exportCsvToStream,
-    onShareCsv = { viewModel.prepareCsvShareUri(context) },
+    onExportCsv = viewModel::exportCsvToUri,
+    onShareCsv = viewModel::prepareCsvShareUri,
     onShowMessage = callbacks.onShowMessage,
     bottomContentPadding = bottomContentPadding,
     onOpenEditScales = { callbacks.onNavigate(MoodYouRoute.EditScales) },
@@ -594,15 +593,14 @@ internal fun PdfExportRouteHost(
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
-  val context = LocalContext.current
   val allEntries by viewModel.allEntries.collectAsStateWithLifecycle()
   PdfExportScreen(
     allEntries = allEntries,
     initialStartDate = route.initialStartDate,
     initialEndDate = route.initialEndDate,
     initialPeriodLabel = route.initialPeriodLabel,
-    onExportPdfStream = viewModel::exportPdfToStream,
-    onPreparePdfShare = { opts -> viewModel.preparePdfShareUri(context, opts) },
+    onExportPdf = viewModel::exportPdfToUri,
+    onPreparePdfShare = viewModel::preparePdfShareUri,
     onShowMessage = onShowMessage,
     onBack = onBack,
   )

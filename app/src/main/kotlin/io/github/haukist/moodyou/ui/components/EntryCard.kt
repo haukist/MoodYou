@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,7 +217,9 @@ fun EntryCard(
             }
             if (item.entry.noteText.isNotBlank()) {
               Text(
-                text = MarkdownFormatter.renderMarkdownAnnotatedString(item.entry.noteText),
+                text = remember(item.entry.noteText) {
+                  MarkdownFormatter.renderMarkdownAnnotatedString(item.entry.noteText)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 4,

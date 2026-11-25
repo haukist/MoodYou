@@ -276,6 +276,7 @@ fun EntryEditorScreen(
   var showDiscardConfirm by rememberSaveable(sessionKey) { mutableStateOf(false) }
   var isImportingPhotos by remember(sessionKey) { mutableStateOf(false) }
   var importJob by remember(sessionKey) { mutableStateOf<Job?>(null) }
+  var recordingStartJob by remember(sessionKey) { mutableStateOf<Job?>(null) }
   var loadAttempt by remember(sessionKey) { mutableIntStateOf(0) }
   var isDiscarding by remember(sessionKey) { mutableStateOf(false) }
   var hasExited by rememberSaveable(sessionKey) { mutableStateOf(false) }
@@ -318,6 +319,23 @@ fun EntryEditorScreen(
     }
   }
 
+  // MediaRecorder setup runs off the main thread; guard against overlapping start requests.
+  val beginRecording: () -> Unit = beginRecording@{
+    val controller = voiceMemoController ?: return@beginRecording
+    if (isRecordingAudio || recordingStartJob?.isActive == true) return@beginRecording
+    recordingStartJob = scope.launch {
+      try {
+        if (controller.startRecording() != null) {
+          isRecordingAudio = true
+        } else {
+          snackbarHostState.showSnackbar("録音を開始できませんでした")
+        }
+      } finally {
+        recordingStartJob = null
+      }
+    }
+  }
+
   val deleteIfNewlyCreated: (String) -> Unit = { relativePath ->
     if (relativePath in newlyCreatedMediaPaths) {
       newlyCreatedMediaPaths = newlyCreatedMediaPaths - relativePath
@@ -328,6 +346,7 @@ fun EntryEditorScreen(
   suspend fun performDiscard(): Boolean {
     return try {
       importJob?.cancelAndJoin()
+      recordingStartJob?.cancelAndJoin()
       if (isRecordingAudio) {
         voiceMemoController?.stopRecording(discard = true)
         isRecordingAudio = false
@@ -426,10 +445,8 @@ fun EntryEditorScreen(
     },
     suppressAutoLock = false,
   ) { granted ->
-    if (granted && voiceMemoController != null) {
-      if (voiceMemoController.startRecording() != null) {
-        isRecordingAudio = true
-      }
+    if (granted) {
+      beginRecording()
     }
   }
 
@@ -1197,7 +1214,7 @@ fun EntryEditorScreen(
               }
 
               OutlinedButton(
-                enabled = canEditContent || isRecordingAudio,
+                enabled = (canEditContent || isRecordingAudio) && recordingStartJob == null,
                 onClick = {
                   if (voiceMemoController == null) return@OutlinedButton
                   if (isRecordingAudio) {
@@ -1208,9 +1225,7 @@ fun EntryEditorScreen(
                       Manifest.permission.RECORD_AUDIO,
                     ) == PackageManager.PERMISSION_GRANTED
                     if (granted) {
-                      if (voiceMemoController.startRecording() != null) {
-                        isRecordingAudio = true
-                      }
+                      beginRecording()
                     } else {
                       launchAudioPermission(Manifest.permission.RECORD_AUDIO)
                     }

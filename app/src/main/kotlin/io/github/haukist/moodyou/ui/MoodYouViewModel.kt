@@ -89,7 +89,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.OutputStream
 import java.nio.charset.CharacterCodingException
 import java.time.LocalDate
 import java.time.YearMonth
@@ -213,7 +212,8 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
       allEntries = entries,
       excludedMoodGroups = prefs.excludedMemoryMoodGroups,
     )
-  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MemoriesSnapshot())
+  }.flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MemoriesSnapshot())
 
   private data class AchievementDataCore(
     val entries: List<EntryWithDetails>,
@@ -245,7 +245,8 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
       reminders = meta.reminders,
       preferences = meta.prefs,
     )
-  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AchievementsSummary())
+  }.flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AchievementsSummary())
 
   init {
     viewModelScope.launch {
@@ -1088,21 +1089,23 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
       }
     }.await()
 
-  suspend fun exportCsvToStream(outputStream: OutputStream): Int {
-    val items = allEntries.value.ifEmpty {
-      app.database.entryDao().getAllEntriesWithDetailsOnce()
-    }
-    CsvExporter.writeCsvToStream(items, outputStream)
-    return items.size
+  /** Writes all entries as CSV to the SAF document [uri]; stream open/format/write all run on IO. */
+  suspend fun exportCsvToUri(uri: Uri): Int = withContext(Dispatchers.IO) {
+    val items = loadEntriesForExport()
+    val stream = SafBackupManager.openOutputStreamTruncating(app.contentResolver, uri)
+      ?: error("CSV出力ストリームを開けませんでした")
+    stream.use { CsvExporter.writeCsvToStream(items, it) }
+    items.size
   }
 
-  suspend fun prepareCsvShareUri(context: Context): Pair<Uri, Int> {
-    val items = allEntries.value.ifEmpty {
-      app.database.entryDao().getAllEntriesWithDetailsOnce()
-    }
-    val uri = CsvExporter.writeTempCsvForShare(context, items)
-    return uri to items.size
+  suspend fun prepareCsvShareUri(): Pair<Uri, Int> = withContext(Dispatchers.IO) {
+    val items = loadEntriesForExport()
+    val uri = CsvExporter.writeTempCsvForShare(app, items)
+    uri to items.size
   }
+
+  private suspend fun loadEntriesForExport(): List<EntryWithDetails> =
+    allEntries.value.ifEmpty { app.database.entryDao().getAllEntriesWithDetailsOnce() }
 
   private fun paletteArgbMap(): Map<Int, Int> {
     val prefs = preferences.value
@@ -1110,29 +1113,34 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     return (1..5).associateWith { tier -> p.colorForLevel(tier).toArgb() }
   }
 
-  suspend fun exportPdfToStream(outputStream: OutputStream, options: PdfExportOptions): Int =
+  /** Renders the PDF report into the SAF document [uri]; stream open and rendering run on IO. */
+  suspend fun exportPdfToUri(uri: Uri, options: PdfExportOptions): Int =
     withContext(Dispatchers.IO) {
       val items = app.database.entryDao().getAllEntriesWithDetailsOnce()
       val moods = app.database.moodDao().getAllMoods()
       val scales = app.database.scaleDao().getAllScales()
-      PdfExporter.writePdfToStream(
-        outputStream = outputStream,
-        allEntries = items,
-        moods = moods,
-        scales = scales,
-        paletteHexArgb = paletteArgbMap(),
-        filesDir = app.filesDir,
-        options = options,
-      )
+      val outputStream = SafBackupManager.openOutputStreamTruncating(app.contentResolver, uri)
+        ?: error("PDF出力ストリームを開けませんでした")
+      outputStream.use { stream ->
+        PdfExporter.writePdfToStream(
+          outputStream = stream,
+          allEntries = items,
+          moods = moods,
+          scales = scales,
+          paletteHexArgb = paletteArgbMap(),
+          filesDir = app.filesDir,
+          options = options,
+        )
+      }
     }
 
-  suspend fun preparePdfShareUri(context: Context, options: PdfExportOptions): Pair<Uri, Int> =
+  suspend fun preparePdfShareUri(options: PdfExportOptions): Pair<Uri, Int> =
     withContext(Dispatchers.IO) {
       val items = app.database.entryDao().getAllEntriesWithDetailsOnce()
       val moods = app.database.moodDao().getAllMoods()
       val scales = app.database.scaleDao().getAllScales()
       PdfExporter.writeTempPdfForShare(
-        context = context,
+        context = app,
         allEntries = items,
         moods = moods,
         scales = scales,
