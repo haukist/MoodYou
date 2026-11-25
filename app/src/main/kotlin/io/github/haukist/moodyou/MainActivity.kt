@@ -36,6 +36,7 @@ class MainActivity : FragmentActivity() {
   }
   private var openQuickEntryTrigger by mutableStateOf(false)
   private var preselectedMoodIdTrigger by mutableStateOf<Long?>(null)
+  private var preselectedActivityIdTrigger by mutableStateOf<Long?>(null)
   private var quickEntryRequestNonce by mutableLongStateOf(0L)
   private var targetRouteTrigger by mutableStateOf<String?>(null)
 
@@ -63,11 +64,13 @@ class MainActivity : FragmentActivity() {
             viewModel = viewModel,
             openQuickEntryTrigger = openQuickEntryTrigger,
             preselectedMoodIdTrigger = preselectedMoodIdTrigger,
+            preselectedActivityIdTrigger = preselectedActivityIdTrigger,
             quickEntryRequestNonce = quickEntryRequestNonce,
             targetRouteTrigger = targetRouteTrigger,
             onConsumeQuickEntryTrigger = {
               openQuickEntryTrigger = false
               preselectedMoodIdTrigger = null
+              preselectedActivityIdTrigger = null
             },
             onConsumeTargetRouteTrigger = { targetRouteTrigger = null },
             onRequestBiometricPrompt = ::showBiometricPrompt,
@@ -95,11 +98,14 @@ class MainActivity : FragmentActivity() {
     }
     if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, false)) {
       val moodId = intent.getLongExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID, -1L)
+      val activityId = intent.getLongExtra(NotificationHelper.EXTRA_PRESELECTED_ACTIVITY_ID, -1L)
       preselectedMoodIdTrigger = if (moodId > 0L) moodId else null
+      preselectedActivityIdTrigger = if (activityId > 0L) activityId else null
       quickEntryRequestNonce++
       openQuickEntryTrigger = true
       intent.removeExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY)
       intent.removeExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID)
+      intent.removeExtra(NotificationHelper.EXTRA_PRESELECTED_ACTIVITY_ID)
     }
     val routeExtra = intent.getStringExtra(NotificationHelper.EXTRA_TARGET_ROUTE)
     if (!routeExtra.isNullOrBlank()) {

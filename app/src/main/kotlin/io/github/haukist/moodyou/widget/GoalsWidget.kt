@@ -1,8 +1,6 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
-import android.database.sqlite.SQLiteException
-import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -10,12 +8,10 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -36,15 +32,11 @@ import io.github.haukist.moodyou.MoodYouApplication
 import io.github.haukist.moodyou.data.local.DefaultSeedData
 import io.github.haukist.moodyou.domain.GoalCalculator
 import io.github.haukist.moodyou.domain.GoalProgress
+import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.theme.MoodYouDarkColorScheme
 import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
-
-private val PARAM_GOAL_ID = ActionParameters.Key<Long>("goal_id")
-
-/** Legacy parameter carried by widgets rendered before [PARAM_GOAL_ID] existed. */
-private val PARAM_GOAL_ACTIVITY_ID = ActionParameters.Key<Long>("goal_activity_id")
 
 class GoalsWidget : GlanceAppWidget() {
 
@@ -153,14 +145,7 @@ private fun GoalsWidgetContent(
               .fillMaxWidth()
               .background(GlanceTheme.colors.surfaceVariant)
               .cornerRadius(12.dp)
-              .clickable(
-                actionRunCallback<CompleteGoalActionCallback>(
-                  actionParametersOf(
-                    PARAM_GOAL_ID to st.goal.id,
-                    PARAM_GOAL_ACTIVITY_ID to st.goal.activityId,
-                  )
-                )
-              )
+              .clickable(actionStartActivity(goalEditorIntent(context, st.goal.id, st.goal.activityId)))
               .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -194,72 +179,31 @@ private fun GoalsWidgetContent(
   }
 }
 
+/**
+ * Opens the entry editor with the goal's activity preselected. Logging goes through the editor so
+ * the user picks the real mood instead of the widget fabricating a placeholder-mood entry.
+ */
+private fun goalEditorIntent(context: Context, goalId: Long, activityId: Long) =
+  mainActivityIntent(context).apply {
+    // Extras are ignored by Intent.filterEquals(); a per-goal identifier keeps each row's
+    // PendingIntent distinct so they cannot collapse onto the last goal.
+    identifier = "goal_editor_$goalId"
+    putExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, true)
+    putExtra(NotificationHelper.EXTRA_PRESELECTED_ACTIVITY_ID, activityId)
+  }
+
+/**
+ * Retained only so taps on widgets rendered by older builds (which still point at this callback)
+ * resolve. It no longer writes entries; it re-renders the widget so rows switch to opening the
+ * editor.
+ */
 class CompleteGoalActionCallback : ActionCallback {
   override suspend fun onAction(
     context: Context,
     glanceId: GlanceId,
     parameters: ActionParameters,
   ) {
-    val goalId = parameters[PARAM_GOAL_ID]
-    val legacyActivityId = parameters[PARAM_GOAL_ACTIVITY_ID]
-    if (goalId == null && legacyActivityId == null) return
-    if (handleLockedWidgetAction(context, glanceId, GoalsWidget())) return
-    val app = context.applicationContext as MoodYouApplication
-    WidgetActionGuard.shared.runExclusive("goal:${goalId ?: "a$legacyActivityId"}") {
-      try {
-        logGoalCompletion(app, goalId, legacyActivityId)
-      } catch (e: SQLiteException) {
-        Log.w(WIDGET_ACTION_TAG, "Goal completion rejected by database", e)
-      } finally {
-        MoodYouWidgetUpdater.refreshAll(context)
-      }
-    }
-  }
-
-  private suspend fun logGoalCompletion(app: MoodYouApplication, goalId: Long?, legacyActivityId: Long?) {
-    DefaultSeedData.ensureSeeded(app.database)
-    val goal = if (goalId != null) {
-      app.database.goalDao().getGoalById(goalId)
-    } else {
-      app.repository.observeActiveGoals().first().firstOrNull { it.activityId == legacyActivityId }
-    }
-    if (goal == null || goal.isArchived) {
-      Log.w(WIDGET_ACTION_TAG, "Ignoring goal tap for a stale or archived goal")
-      return
-    }
-    val activity = app.database.activityDao().getAllActivities().firstOrNull { it.id == goal.activityId }
-    if (activity == null) {
-      Log.w(WIDGET_ACTION_TAG, "Ignoring goal tap: linked activity no longer exists")
-      return
-    }
-    val today = LocalDate.now()
-    val progress = GoalCalculator.calculateProgress(
-      goal = goal,
-      activity = activity,
-      entries = app.repository.observeAllEntries().first(),
-      today = today,
-      startOfWeek = app.preferencesRepository.getCurrent().startOfWeek,
-    )
-    // Each tap inserts an entry with a placeholder mood; once the period target is met, further
-    // taps must not keep fabricating mood entries that skew mood statistics.
-    if (progress.isCurrentPeriodMet) return
-
-    val moods = app.database.moodDao().getActiveMoods()
-    val defaultMood = moods.firstOrNull { it.groupId == 4 && it.isDefault }
-      ?: moods.firstOrNull { it.isDefault }
-      ?: moods.firstOrNull()
-      ?: return
-
-    app.repository.saveEntry(
-      entryId = null,
-      moodId = defaultMood.id,
-      timestampUtc = System.currentTimeMillis(),
-      logicalDate = today,
-      noteTitle = "",
-      noteText = "",
-      isFavorite = false,
-      activityIds = setOf(activity.id),
-    )
+    runCatching { GoalsWidget().update(context, glanceId) }
   }
 }
 

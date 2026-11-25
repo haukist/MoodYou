@@ -43,6 +43,8 @@ internal sealed interface PendingExternalNavigation {
   data class QuickEntry(
     val preselectedMoodId: Long?,
     val requestNonce: Long,
+    // Defaulted so navigation state saved by older builds still decodes.
+    val preselectedActivityIds: Set<Long> = emptySet(),
   ) : PendingExternalNavigation
 
   @Serializable

@@ -190,6 +190,7 @@ fun MoodYouApp(
   onConsumeQuickEntryTrigger: () -> Unit,
   onRequestBiometricPrompt: () -> Unit,
   preselectedMoodIdTrigger: Long? = null,
+  preselectedActivityIdTrigger: Long? = null,
   quickEntryRequestNonce: Long = 0L,
   targetRouteTrigger: String? = null,
   onConsumeTargetRouteTrigger: () -> Unit = {},
@@ -257,6 +258,7 @@ fun MoodYouApp(
               entryId = null,
               initialDate = LocalDate.now(),
               preselectedMoodId = nav.preselectedMoodId,
+              preselectedActivityIds = nav.preselectedActivityIds,
               requestNonce = nav.requestNonce,
             ),
           )
@@ -295,6 +297,7 @@ fun MoodYouApp(
       val nav = PendingExternalNavigation.QuickEntry(
         preselectedMoodId = preselectedMoodIdTrigger,
         requestNonce = quickEntryRequestNonce,
+        preselectedActivityIds = setOfNotNull(preselectedActivityIdTrigger),
       )
       if (currentRoute is MoodYouRoute.Editor) {
         pendingExternalNav = nav

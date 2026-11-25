@@ -8,8 +8,8 @@ internal const val WIDGET_ACTION_TAG = "MoodYouWidgetAction"
 
 /**
  * Serializes widget write actions and drops repeated taps on the same target within
- * [debounceMillis]. Serialization lets a callback re-check state (e.g. "goal already met") after
- * the previous tap committed, so rapid taps cannot each insert an entry.
+ * [debounceMillis]. Serialization lets a callback re-check state after the previous tap committed,
+ * so rapid taps cannot each insert an entry.
  */
 internal class WidgetActionGuard(
   private val elapsedClock: () -> Long,

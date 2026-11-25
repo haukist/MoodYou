@@ -37,6 +37,7 @@ object NotificationHelper {
 
   const val EXTRA_OPEN_QUICK_ENTRY = "io.github.haukist.moodyou.EXTRA_OPEN_QUICK_ENTRY"
   const val EXTRA_PRESELECTED_MOOD_ID = "io.github.haukist.moodyou.EXTRA_PRESELECTED_MOOD_ID"
+  const val EXTRA_PRESELECTED_ACTIVITY_ID = "io.github.haukist.moodyou.EXTRA_PRESELECTED_ACTIVITY_ID"
   const val EXTRA_TARGET_ROUTE = "io.github.haukist.moodyou.EXTRA_TARGET_ROUTE"
   const val EXTRA_NOTIFICATION_ID = "io.github.haukist.moodyou.EXTRA_NOTIFICATION_ID"
 
