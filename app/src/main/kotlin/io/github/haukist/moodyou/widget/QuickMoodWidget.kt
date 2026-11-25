@@ -1,6 +1,8 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
@@ -149,6 +151,9 @@ private fun QuickMoodWidgetContent(
             )
           } else {
             val intent = mainActivityIntent(context).apply {
+              // Extras are ignored by Intent.filterEquals(); a per-mood identifier keeps each
+              // button's PendingIntent distinct so they cannot collapse onto the last mood.
+              identifier = "quick_mood_${mood.id}"
               putExtra(NotificationHelper.EXTRA_OPEN_QUICK_ENTRY, true)
               putExtra(NotificationHelper.EXTRA_PRESELECTED_MOOD_ID, mood.id)
             }
@@ -192,9 +197,22 @@ class QuickMoodActionCallback : ActionCallback {
     val moodId = parameters[PARAM_MOOD_ID] ?: return
     if (handleLockedWidgetAction(context, glanceId, QuickMoodWidget())) return
     val app = context.applicationContext as MoodYouApplication
-    DefaultSeedData.ensureSeeded(app.database)
-    app.repository.createQuickEntryForMood(moodId)
-    MoodYouWidgetUpdater.refreshAll(context)
+    WidgetActionGuard.shared.runExclusive("quick_mood") {
+      try {
+        DefaultSeedData.ensureSeeded(app.database)
+        // The widget may still show a mood that was archived/removed or replaced by a restore.
+        val moodStillActive = app.database.moodDao().getActiveMoods().any { it.id == moodId }
+        if (moodStillActive) {
+          app.repository.createQuickEntryForMood(moodId)
+        } else {
+          Log.w(WIDGET_ACTION_TAG, "Ignoring quick mood tap for stale mood id")
+        }
+      } catch (e: SQLiteException) {
+        Log.w(WIDGET_ACTION_TAG, "Quick mood entry rejected by database", e)
+      } finally {
+        MoodYouWidgetUpdater.refreshAll(context)
+      }
+    }
   }
 }
 

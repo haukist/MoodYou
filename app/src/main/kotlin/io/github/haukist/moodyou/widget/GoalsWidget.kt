@@ -1,6 +1,8 @@
 package io.github.haukist.moodyou.widget
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +41,9 @@ import io.github.haukist.moodyou.ui.theme.MoodYouLightColorScheme
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 
+private val PARAM_GOAL_ID = ActionParameters.Key<Long>("goal_id")
+
+/** Legacy parameter carried by widgets rendered before [PARAM_GOAL_ID] existed. */
 private val PARAM_GOAL_ACTIVITY_ID = ActionParameters.Key<Long>("goal_activity_id")
 
 class GoalsWidget : GlanceAppWidget() {
@@ -150,7 +155,10 @@ private fun GoalsWidgetContent(
               .cornerRadius(12.dp)
               .clickable(
                 actionRunCallback<CompleteGoalActionCallback>(
-                  actionParametersOf(PARAM_GOAL_ACTIVITY_ID to st.goal.activityId)
+                  actionParametersOf(
+                    PARAM_GOAL_ID to st.goal.id,
+                    PARAM_GOAL_ACTIVITY_ID to st.goal.activityId,
+                  )
                 )
               )
               .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -192,11 +200,51 @@ class CompleteGoalActionCallback : ActionCallback {
     glanceId: GlanceId,
     parameters: ActionParameters,
   ) {
-    val activityId = parameters[PARAM_GOAL_ACTIVITY_ID] ?: return
+    val goalId = parameters[PARAM_GOAL_ID]
+    val legacyActivityId = parameters[PARAM_GOAL_ACTIVITY_ID]
+    if (goalId == null && legacyActivityId == null) return
     if (handleLockedWidgetAction(context, glanceId, GoalsWidget())) return
     val app = context.applicationContext as MoodYouApplication
+    WidgetActionGuard.shared.runExclusive("goal:${goalId ?: "a$legacyActivityId"}") {
+      try {
+        logGoalCompletion(app, goalId, legacyActivityId)
+      } catch (e: SQLiteException) {
+        Log.w(WIDGET_ACTION_TAG, "Goal completion rejected by database", e)
+      } finally {
+        MoodYouWidgetUpdater.refreshAll(context)
+      }
+    }
+  }
+
+  private suspend fun logGoalCompletion(app: MoodYouApplication, goalId: Long?, legacyActivityId: Long?) {
     DefaultSeedData.ensureSeeded(app.database)
-    val moods = app.repository.observeActiveMoods().first()
+    val goal = if (goalId != null) {
+      app.database.goalDao().getGoalById(goalId)
+    } else {
+      app.repository.observeActiveGoals().first().firstOrNull { it.activityId == legacyActivityId }
+    }
+    if (goal == null || goal.isArchived) {
+      Log.w(WIDGET_ACTION_TAG, "Ignoring goal tap for a stale or archived goal")
+      return
+    }
+    val activity = app.database.activityDao().getAllActivities().firstOrNull { it.id == goal.activityId }
+    if (activity == null) {
+      Log.w(WIDGET_ACTION_TAG, "Ignoring goal tap: linked activity no longer exists")
+      return
+    }
+    val today = LocalDate.now()
+    val progress = GoalCalculator.calculateProgress(
+      goal = goal,
+      activity = activity,
+      entries = app.repository.observeAllEntries().first(),
+      today = today,
+      startOfWeek = app.preferencesRepository.getCurrent().startOfWeek,
+    )
+    // Each tap inserts an entry with a placeholder mood; once the period target is met, further
+    // taps must not keep fabricating mood entries that skew mood statistics.
+    if (progress.isCurrentPeriodMet) return
+
+    val moods = app.database.moodDao().getActiveMoods()
     val defaultMood = moods.firstOrNull { it.groupId == 4 && it.isDefault }
       ?: moods.firstOrNull { it.isDefault }
       ?: moods.firstOrNull()
@@ -206,13 +254,12 @@ class CompleteGoalActionCallback : ActionCallback {
       entryId = null,
       moodId = defaultMood.id,
       timestampUtc = System.currentTimeMillis(),
-      logicalDate = LocalDate.now(),
+      logicalDate = today,
       noteTitle = "",
       noteText = "",
       isFavorite = false,
-      activityIds = setOf(activityId),
+      activityIds = setOf(activity.id),
     )
-    MoodYouWidgetUpdater.refreshAll(context)
   }
 }
 
