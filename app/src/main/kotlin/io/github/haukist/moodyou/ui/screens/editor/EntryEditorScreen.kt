@@ -1253,7 +1253,7 @@ fun EntryEditorScreen(
                     LocalPhotoImage(
                       relativePath = photo.relativePath,
                       contentDescription = "添付写真",
-                      maxDecodeWidth = 400,
+                      maxDecodeSize = 400,
                       modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(14.dp))

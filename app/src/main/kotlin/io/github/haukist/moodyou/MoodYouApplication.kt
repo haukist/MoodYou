@@ -17,6 +17,7 @@ import io.github.haukist.moodyou.domain.LockClockReading
 import io.github.haukist.moodyou.domain.PinAuthenticator
 import io.github.haukist.moodyou.domain.PinRehashPolicy
 import io.github.haukist.moodyou.reminder.NotificationHelper
+import io.github.haukist.moodyou.ui.components.trimLocalPhotoBitmapCache
 import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -91,5 +92,10 @@ class MoodYouApplication : Application() {
     }
     NotificationHelper.ensureChannel(this)
     MoodYouWorkScheduler.ensureDailyInsightsSchedule(this)
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    trimLocalPhotoBitmapCache(level)
   }
 }

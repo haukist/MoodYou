@@ -295,7 +295,7 @@ fun EntryCard(
             LocalPhotoImage(
               relativePath = photo.relativePath,
               contentDescription = "添付写真",
-              maxDecodeWidth = 360,
+              maxDecodeSize = 360,
               modifier = Modifier
                 .size(74.dp)
                 .clip(RoundedCornerShape(14.dp))

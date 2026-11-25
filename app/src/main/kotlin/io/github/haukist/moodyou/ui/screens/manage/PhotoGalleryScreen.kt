@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -43,6 +46,8 @@ import io.github.haukist.moodyou.ui.components.LocalPhotoImage
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
+
+private const val GALLERY_COLUMNS = 3
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,56 +114,46 @@ fun PhotoGalleryScreen(
         }
       }
     } else {
-      LazyColumn(
+      // Virtualized grid: each photo is its own lazy item so only visible thumbnails are
+      // composed/decoded, with month titles spanning the full row.
+      LazyVerticalGrid(
+        columns = GridCells.Fixed(GALLERY_COLUMNS),
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        groupedByMonth.forEach { (monthTitle, monthPhotos) ->
-          item(key = "gallery_$monthTitle") {
-            Surface(
-              shape = RoundedCornerShape(28.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Text(
-                  text = "$monthTitle (${monthPhotos.size}枚)",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-                val rows = monthPhotos.chunked(3)
-                rows.forEach { rowPhotos ->
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    rowPhotos.forEach { photo ->
-                      LocalPhotoImage(
-                        relativePath = photo.relativePath,
-                        contentDescription = "ギャラリー写真",
-                        maxDecodeWidth = 480,
-                        modifier = Modifier
-                          .weight(1f)
-                          .aspectRatio(1f)
-                          .clip(RoundedCornerShape(14.dp))
-                          .clickable { selectedPhoto = photo },
-                      )
-                    }
-                    repeat(3 - rowPhotos.size) {
-                      Spacer(Modifier.weight(1f))
-                    }
-                  }
-                }
-              }
-            }
+        groupedByMonth.entries.forEachIndexed { index, (monthTitle, monthPhotos) ->
+          item(
+            key = "gallery_header_$monthTitle",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = "header",
+          ) {
+            Text(
+              text = "$monthTitle (${monthPhotos.size}枚)",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(top = if (index == 0) 0.dp else 12.dp, bottom = 2.dp),
+            )
+          }
+          items(
+            items = monthPhotos,
+            key = { photo -> "gallery_photo_${photo.id}" },
+            contentType = { "photo" },
+          ) { photo ->
+            LocalPhotoImage(
+              relativePath = photo.relativePath,
+              contentDescription = "ギャラリー写真",
+              maxDecodeSize = 480,
+              modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { selectedPhoto = photo },
+            )
           }
         }
       }
