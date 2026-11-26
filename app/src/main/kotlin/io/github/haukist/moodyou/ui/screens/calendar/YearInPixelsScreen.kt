@@ -41,6 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,6 +55,7 @@ import io.github.haukist.moodyou.ui.components.MoodBadge
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -205,13 +209,22 @@ fun YearInPixelsScreen(
                     } else {
                       MaterialTheme.colorScheme.surfaceContainerHigh
                     }
+                    val cellDescription = if (avg != null) {
+                      String.format(Locale.JAPAN, "%d月%d日 平均気分 %.1f", month, day, avg)
+                    } else {
+                      "${month}月${day}日 記録なし"
+                    }
                     Box(
                       modifier = Modifier
                         .weight(1f)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(4.dp))
                         .background(color)
-                        .clickable { selectedDate = d }
+                        .semantics {
+                          contentDescription = cellDescription
+                          selected = isSelected
+                        }
+                        .clickable(onClickLabel = "詳細を表示") { selectedDate = d }
                         .then(
                           if (isSelected) {
                             Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(4.dp))

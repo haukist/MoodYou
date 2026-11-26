@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,9 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
@@ -86,6 +90,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -902,11 +909,7 @@ fun MoreScreen(
       mutableStateOf(preferences.customPaletteHexes)
     }
     val tierTitles = listOf("Lv.5 最高", "Lv.4 良い", "Lv.3 普通", "Lv.2 悪い", "Lv.1 最悪")
-    val swatchOptions = listOf(
-      0xFF00B894L, 0xFF2EC4B6L, 0xFF6CC24AL, 0xFFF7B801L,
-      0xFFFF6B35L, 0xFFEE5253L, 0xFFEC407AL, 0xFF7E57C2L,
-      0xFF3F9BF2L, 0xFF5C6BC0L, 0xFFFF9F43L, 0xFF546E7AL,
-    )
+    val swatchOptions = CUSTOM_PALETTE_SWATCHES
     AlertDialog(
       onDismissRequest = { showCustomPaletteEditor = false },
       title = { Text("カスタム配色を設定") },
@@ -916,7 +919,7 @@ fun MoreScreen(
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           tierTitles.forEachIndexed { tierIdx, label ->
-            val currentHex = draftHexes.getOrElse(tierIdx) { swatchOptions[tierIdx] }
+            val currentHex = draftHexes.getOrElse(tierIdx) { swatchOptions[tierIdx].hex }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -929,22 +932,37 @@ fun MoreScreen(
                 Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
               }
               FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                swatchOptions.forEach { hex ->
+                swatchOptions.forEach { (hex, colorName) ->
                   val picked = hex == currentHex
                   Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                      .size(if (picked) 28.dp else 24.dp)
-                      .clip(CircleShape)
-                      .background(Color(hex))
-                      .clickable {
+                      .size(48.dp)
+                      .semantics { contentDescription = "$label: $colorName" }
+                      .selectable(selected = picked, role = Role.RadioButton) {
                         draftHexes = draftHexes.toMutableList().apply {
                           if (tierIdx < size) set(tierIdx, hex)
                         }
                       },
-                  )
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .size(if (picked) 30.dp else 24.dp)
+                        .clip(CircleShape)
+                        .background(Color(hex))
+                        .then(
+                          if (picked) {
+                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                          } else {
+                            Modifier
+                          },
+                        ),
+                    )
+                  }
                 }
               }
             }
@@ -1272,10 +1290,11 @@ private fun SettingsSwitchRow(
   enabled: Boolean = true,
   onCheckedChange: (Boolean) -> Unit,
 ) {
+  // One toggleable row (the switch itself is not clickable) so TalkBack reads a single control.
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .clickable(enabled = enabled) { onCheckedChange(!checked) }
+      .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -1297,10 +1316,28 @@ private fun SettingsSwitchRow(
     Switch(
       checked = checked,
       enabled = enabled,
-      onCheckedChange = onCheckedChange,
+      onCheckedChange = null,
     )
   }
 }
+
+/** A custom-palette color choice; [name] lets screen readers tell the swatches apart. */
+private data class PaletteSwatch(val hex: Long, val name: String)
+
+private val CUSTOM_PALETTE_SWATCHES = listOf(
+  PaletteSwatch(0xFF00B894L, "エメラルド"),
+  PaletteSwatch(0xFF2EC4B6L, "ターコイズ"),
+  PaletteSwatch(0xFF6CC24AL, "グリーン"),
+  PaletteSwatch(0xFFF7B801L, "イエロー"),
+  PaletteSwatch(0xFFFF6B35L, "オレンジ"),
+  PaletteSwatch(0xFFEE5253L, "レッド"),
+  PaletteSwatch(0xFFEC407AL, "ピンク"),
+  PaletteSwatch(0xFF7E57C2L, "パープル"),
+  PaletteSwatch(0xFF3F9BF2L, "ブルー"),
+  PaletteSwatch(0xFF5C6BC0L, "インディゴ"),
+  PaletteSwatch(0xFFFF9F43L, "アプリコット"),
+  PaletteSwatch(0xFF546E7AL, "スレート"),
+)
 
 private fun formatBackupExportMessage(prefix: String, result: BackupExportResult): String = buildString {
   append("$prefix（記録 ${result.entryCount}件")

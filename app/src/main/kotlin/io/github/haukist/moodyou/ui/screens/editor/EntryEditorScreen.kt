@@ -107,6 +107,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1300,26 +1301,32 @@ fun EntryEditorScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { previewPhotoPath = photo.relativePath },
                     )
-                    Surface(
-                      enabled = canEditContent,
-                      onClick = {
-                        attachedPhotos = attachedPhotos - photo
-                        deleteIfNewlyCreated(photo.relativePath)
-                      },
-                      shape = CircleShape,
-                      color = Color.Black.copy(alpha = 0.65f),
+                    // 48dp touch target in the corner; the visible badge stays small over the photo.
+                    Box(
+                      contentAlignment = Alignment.TopEnd,
                       modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(22.dp),
+                        .size(48.dp)
+                        .clickable(enabled = canEditContent, role = Role.Button) {
+                          attachedPhotos = attachedPhotos - photo
+                          deleteIfNewlyCreated(photo.relativePath)
+                        },
                     ) {
-                      Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                          imageVector = Icons.Rounded.Close,
-                          contentDescription = "写真を削除",
-                          tint = Color.White,
-                          modifier = Modifier.size(14.dp),
-                        )
+                      Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                          .padding(4.dp)
+                          .size(22.dp),
+                      ) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "写真を削除",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                          )
+                        }
                       }
                     }
                   }
