@@ -21,10 +21,13 @@ import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.ScalePreset
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
 import io.github.haukist.moodyou.domain.LogicalDateHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,11 +44,14 @@ class MoodYouRepository internal constructor(
   private val database: MoodYouDatabase,
   deleteMediaFile: (String) -> Unit,
   mediaReferenceLookup: MediaReferenceLookup?,
+  private val mediaFileExists: (String) -> Boolean = { true },
 ) {
+  // deleteMediaFile stays last so existing `MoodYouRepository(db) { ... }` call sites keep working.
   constructor(
     database: MoodYouDatabase,
+    mediaFileExists: (String) -> Boolean = { true },
     deleteMediaFile: (String) -> Unit,
-  ) : this(database, deleteMediaFile, null)
+  ) : this(database, deleteMediaFile, null, mediaFileExists)
 
   private val moodDao = database.moodDao()
   private val activityDao = database.activityDao()
@@ -80,15 +86,23 @@ class MoodYouRepository internal constructor(
   fun observeAllEntries(): Flow<List<EntryWithDetails>> = entryDao.observeAllEntriesWithDetails()
 
   fun observeEntriesForMonth(yearMonth: YearMonth): Flow<List<EntryWithDetails>> =
-    entryDao.observeEntriesForMonth(LogicalDateHelper.monthPrefix(yearMonth))
+    entryDao.observeEntriesForDateRange(
+      LogicalDateHelper.toDateString(yearMonth.atDay(1)),
+      LogicalDateHelper.toDateString(yearMonth.atEndOfMonth()),
+    )
 
   fun observeEntriesForDate(date: LocalDate): Flow<List<EntryWithDetails>> =
     entryDao.observeEntriesForDate(LogicalDateHelper.toDateString(date))
 
+  // Room re-emits on every entries write (e.g. a favorite toggle); only emit when the dates change.
   fun observeAllLoggedDates(): Flow<Set<LocalDate>> =
-    entryDao.observeAllLoggedDates().map { rawList ->
-      rawList.mapNotNull { runCatching { LogicalDateHelper.parseDate(it) }.getOrNull() }.toSet()
-    }
+    entryDao.observeAllLoggedDates()
+      .distinctUntilChanged()
+      .map { rawList ->
+        rawList.mapNotNull { runCatching { LogicalDateHelper.parseDate(it) }.getOrNull() }.toSet()
+      }
+      .distinctUntilChanged()
+      .flowOn(Dispatchers.Default)
 
   fun observeReminders(): Flow<List<ReminderEntity>> = reminderDao.observeReminders()
 
@@ -119,10 +133,15 @@ class MoodYouRepository internal constructor(
   ): Long = mutateWithMediaCleanup {
     val now = System.currentTimeMillis()
     val dateStr = LogicalDateHelper.toDateString(logicalDate)
-    val positiveId = entryId?.takeIf { it > 0L }
-    val existingDetails = positiveId?.let { entryDao.getEntryWithDetails(it) }
+    // An entry deleted while its editor was open (another screen, a widget, a restore) is saved as a
+    // new entry instead of updating zero rows and failing on the children's foreign keys. Its media
+    // files may already have been cleaned up as orphans, so only attachments still on disk are kept.
+    val existingDetails = entryId?.takeIf { it > 0L }?.let { entryDao.getEntryWithDetails(it) }
+    val recreated = entryId != null && entryId > 0L && existingDetails == null
+    val keptPhotos = if (recreated) photos.filter { mediaFileExists(it.relativePath) } else photos
+    val keptMemos = if (recreated) voiceMemos.filter { mediaFileExists(it.relativePath) } else voiceMemos
     val entity = EntryEntity(
-      id = positiveId ?: 0L,
+      id = existingDetails?.entry?.id ?: 0L,
       moodId = moodId,
       timestampUtc = timestampUtc,
       logicalDate = dateStr,
@@ -140,8 +159,8 @@ class MoodYouRepository internal constructor(
     }
 
     // Optimization: retained paths still exist in DB so resolved orphans are identical.
-    val candidateOrphans = collectRemovedMediaPaths(existingDetails, photos, voiceMemos)
-    replaceEntryChildren(finalId, EntryChildren(activityIds, scaleValues, photos, voiceMemos))
+    val candidateOrphans = collectRemovedMediaPaths(existingDetails, keptPhotos, keptMemos)
+    replaceEntryChildren(finalId, EntryChildren(activityIds, scaleValues, keptPhotos, keptMemos))
     MediaMutation(finalId, orphanCleaner.resolveOrphanedPaths(candidateOrphans))
   }
 
@@ -204,10 +223,10 @@ class MoodYouRepository internal constructor(
   }
 
   // Mood CRUD
-  suspend fun addCustomMood(groupId: Int, name: String): Long {
+  suspend fun addCustomMood(groupId: Int, name: String): Long = database.withTransaction {
     val existing = moodDao.getAllMoods().filter { it.groupId == groupId }
     val nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return moodDao.insertMood(
+    moodDao.insertMood(
       MoodEntity(
         groupId = groupId,
         name = name.trim(),
@@ -228,9 +247,9 @@ class MoodYouRepository internal constructor(
   }
 
   // Activity Group & Activity CRUD
-  suspend fun addActivityGroup(name: String): Long {
+  suspend fun addActivityGroup(name: String): Long = database.withTransaction {
     val nextSort = (activityDao.getAllGroups().maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return activityDao.insertGroup(ActivityGroupEntity(name = name.trim(), sortOrder = nextSort))
+    activityDao.insertGroup(ActivityGroupEntity(name = name.trim(), sortOrder = nextSort))
   }
 
   // Field-level updates: writing a whole (possibly stale) UI snapshot could undo a reorder or an
@@ -263,10 +282,10 @@ class MoodYouRepository internal constructor(
     activityDao.deleteGroupById(groupId)
   }
 
-  suspend fun addActivity(groupId: Long, name: String, iconKey: String): Long {
+  suspend fun addActivity(groupId: Long, name: String, iconKey: String): Long = database.withTransaction {
     val existing = activityDao.getAllActivities().filter { it.groupId == groupId }
     val nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return activityDao.insertActivity(
+    activityDao.insertActivity(
       ActivityEntity(
         groupId = groupId,
         name = name.trim(),
@@ -356,9 +375,14 @@ class MoodYouRepository internal constructor(
   suspend fun getReminderById(id: Long): ReminderEntity? = reminderDao.getReminderById(id)
 
   // Scale CRUD
-  suspend fun addScale(name: String, iconKey: String, scaleType: String, labels: List<String>): Long {
+  suspend fun addScale(
+    name: String,
+    iconKey: String,
+    scaleType: String,
+    labels: List<String>,
+  ): Long = database.withTransaction {
     val nextSort = (scaleDao.getAllScales().maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return scaleDao.insertScale(
+    scaleDao.insertScale(
       ScaleEntity(
         name = name.trim(),
         iconKey = iconKey,
@@ -420,18 +444,19 @@ class MoodYouRepository internal constructor(
   }
 
   // Writing Template CRUD
-  suspend fun addWritingTemplate(title: String, bodyMarkdown: String, iconKey: String): Long {
-    val nextSort = (templateDao.getAllTemplates().maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return templateDao.insertTemplate(
-      WritingTemplateEntity(
-        title = title.trim(),
-        bodyMarkdown = bodyMarkdown,
-        iconKey = iconKey,
-        isBuiltin = false,
-        sortOrder = nextSort,
+  suspend fun addWritingTemplate(title: String, bodyMarkdown: String, iconKey: String): Long =
+    database.withTransaction {
+      val nextSort = (templateDao.getAllTemplates().maxOfOrNull { it.sortOrder } ?: -1) + 1
+      templateDao.insertTemplate(
+        WritingTemplateEntity(
+          title = title.trim(),
+          bodyMarkdown = bodyMarkdown,
+          iconKey = iconKey,
+          isBuiltin = false,
+          sortOrder = nextSort,
+        )
       )
-    )
-  }
+    }
 
   suspend fun updateWritingTemplate(template: WritingTemplateEntity) {
     templateDao.updateTemplate(template)
@@ -441,7 +466,7 @@ class MoodYouRepository internal constructor(
     templateDao.deleteTemplateById(id)
   }
 
-  suspend fun restoreBuiltinTemplates() {
+  suspend fun restoreBuiltinTemplates(): Unit = database.withTransaction {
     val existing = templateDao.getAllTemplates().map { it.title }.toSet()
     val missing = DefaultSeedData.defaultWritingTemplates().filter { it.title !in existing }
     if (missing.isNotEmpty()) {
@@ -455,9 +480,9 @@ class MoodYouRepository internal constructor(
     title: String,
     repeatType: String,
     targetCount: Int,
-  ): Long {
+  ): Long = database.withTransaction {
     val nextSort = (goalDao.getAllGoals().maxOfOrNull { it.sortOrder } ?: -1) + 1
-    return goalDao.insertGoal(
+    goalDao.insertGoal(
       GoalEntity(
         activityId = activityId,
         title = title.trim(),

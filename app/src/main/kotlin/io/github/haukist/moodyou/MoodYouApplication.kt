@@ -10,6 +10,7 @@ import io.github.haukist.moodyou.data.backup.BackupStorageConfig
 import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
 import io.github.haukist.moodyou.data.importer.DaylioImporter
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
+import io.github.haukist.moodyou.data.media.MediaPathValidator
 import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MoodYouRepository
@@ -64,6 +65,7 @@ class MoodYouApplication : Application() {
     MoodYouRepository(
       database = database,
       deleteMediaFile = { path -> MediaStorageHelper.deleteRelativeFile(filesDir, path) },
+      mediaFileExists = { path -> MediaPathValidator.resolveSafeMediaFile(filesDir, path)?.isFile == true },
     )
   }
   private val backupWorkDir: File by lazy {

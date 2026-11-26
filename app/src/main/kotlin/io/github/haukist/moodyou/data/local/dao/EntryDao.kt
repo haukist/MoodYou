@@ -20,9 +20,16 @@ interface EntryDao {
   @Query("SELECT * FROM entries ORDER BY logical_date DESC, timestamp_utc DESC")
   fun observeAllEntriesWithDetails(): Flow<List<EntryWithDetails>>
 
+  /**
+   * Entries whose ISO `yyyy-MM-dd` logical date is within [firstDate]..[lastDate] (inclusive,
+   * `firstDate <= lastDate`). A range rather than LIKE so SQLite can use the logical_date index.
+   */
   @Transaction
-  @Query("SELECT * FROM entries WHERE logical_date LIKE :monthPrefix ORDER BY logical_date DESC, timestamp_utc DESC")
-  fun observeEntriesForMonth(monthPrefix: String): Flow<List<EntryWithDetails>>
+  @Query(
+    "SELECT * FROM entries WHERE logical_date BETWEEN :firstDate AND :lastDate " +
+      "ORDER BY logical_date DESC, timestamp_utc DESC",
+  )
+  fun observeEntriesForDateRange(firstDate: String, lastDate: String): Flow<List<EntryWithDetails>>
 
   @Transaction
   @Query("SELECT * FROM entries WHERE logical_date = :date ORDER BY timestamp_utc DESC")
@@ -32,7 +39,7 @@ interface EntryDao {
   @Query("SELECT * FROM entries WHERE id = :id")
   suspend fun getEntryWithDetails(id: Long): EntryWithDetails?
 
-  @Query("SELECT DISTINCT logical_date FROM entries")
+  @Query("SELECT DISTINCT logical_date FROM entries ORDER BY logical_date")
   fun observeAllLoggedDates(): Flow<List<String>>
 
   @Query("SELECT * FROM entries ORDER BY logical_date ASC, timestamp_utc ASC")

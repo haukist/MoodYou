@@ -50,6 +50,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -1354,6 +1355,85 @@ class MoodYouDatabaseTest {
     } finally {
       testRoot.deleteRecursively()
     }
+  }
+
+  @Test
+  fun observeEntriesForMonth_includesFirstAndLastDayOnly() = runTest {
+    repository.ensureInitialized()
+    val moodId = checkNotNull(db.moodDao().getAllMoods().firstOrNull()).id
+    listOf(
+      LocalDate.of(2026, 1, 31),
+      LocalDate.of(2026, 2, 1),
+      LocalDate.of(2026, 2, 28),
+      LocalDate.of(2026, 3, 1),
+    ).forEach { date ->
+      repository.saveEntry(
+        entryId = null,
+        moodId = moodId,
+        timestampUtc = 1_790_000_000_000L,
+        logicalDate = date,
+        noteTitle = date.toString(),
+        noteText = "",
+        isFavorite = false,
+        activityIds = emptySet(),
+      )
+    }
+
+    val february = repository.observeEntriesForMonth(YearMonth.of(2026, 2)).first()
+
+    assertEquals(listOf("2026-02-28", "2026-02-01"), february.map { it.entry.logicalDate })
+  }
+
+  @Test
+  fun saveEntry_recreatesEntryDeletedWhileEditing() = runTest {
+    repository.ensureInitialized()
+    val moodId = checkNotNull(db.moodDao().getAllMoods().firstOrNull()).id
+    val activityId = checkNotNull(db.activityDao().getAllActivities().firstOrNull()).id
+    val keptPhoto = "photos/kept.jpg"
+    val cleanedPhoto = "photos/cleaned.jpg"
+    val repo = MoodYouRepository(db, deleteMediaFile = {}, mediaFileExists = { it == keptPhoto })
+    val deletedId = saveSampleEntry(moodId = moodId, title = "before delete")
+    repo.deleteEntry(deletedId)
+
+    val savedId = repo.saveEntry(
+      entryId = deletedId,
+      moodId = moodId,
+      timestampUtc = 1_795_300_000_000L,
+      logicalDate = LocalDate.of(2026, 11, 22),
+      noteTitle = "edited after delete",
+      noteText = "",
+      isFavorite = false,
+      activityIds = setOf(activityId),
+      photos = listOf(
+        EntryPhotoEntity(entryId = deletedId, relativePath = keptPhoto, createdAt = 0L),
+        EntryPhotoEntity(entryId = deletedId, relativePath = cleanedPhoto, createdAt = 0L),
+      ),
+    )
+
+    assertNotEquals(deletedId, savedId)
+    val saved = requireNotNull(repo.getEntryWithDetails(savedId))
+    assertEquals("edited after delete", saved.entry.noteTitle)
+    assertEquals(listOf(activityId), saved.activities.map { it.id })
+    // Attachments whose files were already cleaned up as orphans are not re-linked.
+    assertEquals(listOf(keptPhoto), saved.photos.map { it.relativePath })
+  }
+
+  @Test
+  fun observeAllLoggedDates_ignoresWritesThatKeepTheSameDates() = runTest {
+    repository.ensureInitialized()
+    val moodId = checkNotNull(db.moodDao().getAllMoods().firstOrNull()).id
+    val entryId = saveSampleEntry(moodId = moodId, title = "dated")
+    val emissions = java.util.concurrent.CopyOnWriteArrayList<Set<LocalDate>>()
+    val job = launch(Dispatchers.IO) { repository.observeAllLoggedDates().collect { emissions += it } }
+    // Real-time waits (runTest would skip virtual delays) so Room's invalidation has time to fire.
+    withContext(Dispatchers.IO) {
+      withTimeout(5_000) { while (emissions.isEmpty()) kotlinx.coroutines.delay(20) }
+      repository.toggleFavorite(entryId, true)
+      kotlinx.coroutines.delay(500)
+    }
+    job.cancel()
+
+    assertEquals(listOf(setOf(LocalDate.of(2026, 11, 22))), emissions)
   }
 
   @Test

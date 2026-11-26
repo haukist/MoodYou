@@ -20,9 +20,6 @@ object LogicalDateHelper {
 
   fun parseDate(raw: String): LocalDate = LocalDate.parse(raw, dateFormatter)
 
-  fun monthPrefix(yearMonth: YearMonth): String =
-    String.format(Locale.ROOT, "%04d-%02d-%%", yearMonth.year, yearMonth.monthValue)
-
   fun formatYearMonthJa(yearMonth: YearMonth): String =
     "${yearMonth.year}年${yearMonth.monthValue}月"
 
