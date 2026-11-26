@@ -5,6 +5,31 @@ plugins {
   alias(libs.plugins.google.ksp)
 }
 
+// Slow @LargeTest instrumented tests (e.g. PIN flows with full-strength PBKDF2) run only when the
+// files they cover have uncommitted changes. Force with -PrunLargeTests=true or -PrunLargeTests=false.
+val largeTestRelatedPaths = listOf(
+  "app/src/main/kotlin/io/github/haukist/moodyou/MainActivity.kt",
+  "app/src/main/kotlin/io/github/haukist/moodyou/ui/MoodYouViewModel.kt",
+  "app/src/main/kotlin/io/github/haukist/moodyou/data/preferences/UserPreferencesRepository.kt",
+  "app/src/main/kotlin/io/github/haukist/moodyou/domain/AppLock",
+  "app/src/main/kotlin/io/github/haukist/moodyou/domain/AutoLockSuppressor.kt",
+  "app/src/main/kotlin/io/github/haukist/moodyou/domain/Pin",
+  "app/src/androidTest/kotlin/io/github/haukist/moodyou/MainActivitySecurityTest.kt",
+)
+
+fun shouldRunLargeTests(): Boolean {
+  providers.gradleProperty("runLargeTests").orNull?.let { return it.toBoolean() }
+  val diff = providers.exec {
+    workingDir = rootDir
+    commandLine("git", "diff", "--name-only", "HEAD")
+    isIgnoreExitValue = true
+  }
+  // Fail open: if git is unavailable, run everything rather than silently skipping coverage.
+  if (diff.result.get().exitValue != 0) return true
+  return diff.standardOutput.asText.get().lineSequence()
+    .any { changed -> largeTestRelatedPaths.any { changed.startsWith(it) } }
+}
+
 android {
   namespace = "io.github.haukist.moodyou"
   compileSdk = 37
@@ -16,6 +41,9 @@ android {
     versionCode = 3
     versionName = "0.3.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    if (!shouldRunLargeTests()) {
+      testInstrumentationRunnerArguments["notAnnotation"] = "androidx.test.filters.LargeTest"
+    }
   }
 
   buildTypes {
