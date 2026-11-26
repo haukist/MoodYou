@@ -19,6 +19,7 @@ import io.github.haukist.moodyou.data.local.entity.ReminderEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.WritingTemplateEntity
 import io.github.haukist.moodyou.data.media.MediaPathValidator
+import io.github.haukist.moodyou.data.preferences.UserPreferences
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +72,16 @@ class BackupManager(
   private val preferencesRepository: UserPreferencesRepository,
   private val config: BackupStorageConfig = BackupStorageConfig(),
 ) {
+  /**
+   * Reads every table inside one transaction so a concurrent edit cannot produce a snapshot whose
+   * child rows (photos, activities, scale values) reference an entry missing from the payload.
+   */
   suspend fun createBackupPayload(): MoodYouBackupV1 = withContext(Dispatchers.IO) {
+    val prefs = preferencesRepository.getCurrent()
+    database.withTransaction { readBackupPayload(prefs) }
+  }
+
+  private suspend fun readBackupPayload(prefs: UserPreferences): MoodYouBackupV1 {
     val moodDao = database.moodDao()
     val activityDao = database.activityDao()
     val entryDao = database.entryDao()
@@ -80,9 +90,8 @@ class BackupManager(
     val templateDao = database.writingTemplateDao()
     val goalDao = database.goalDao()
     val milestoneDao = database.milestoneDao()
-    val prefs = preferencesRepository.getCurrent()
 
-    MoodYouBackupV1(
+    return MoodYouBackupV1(
       schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
       appVersion = "0.3.0",
       exportedAtUtc = System.currentTimeMillis(),

@@ -28,6 +28,7 @@ import io.github.haukist.moodyou.data.local.entity.EntryVoiceMemoEntity
 import io.github.haukist.moodyou.data.local.entity.MilestoneEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.media.MediaStorageHelper
+import io.github.haukist.moodyou.data.preferences.DEFAULT_CUSTOM_PALETTE_HEXES
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MediaReferenceLookup
 import io.github.haukist.moodyou.data.repository.MoodYouRepository
@@ -1353,6 +1354,47 @@ class MoodYouDatabaseTest {
     } finally {
       testRoot.deleteRecursively()
     }
+  }
+
+  @Test
+  fun backupRestore_resetsCustomPaletteAndExclusionsMissingFromBackup() = runTest {
+    repository.ensureInitialized()
+    val backupManager = BackupManager(db, prefsRepo)
+    val payload = backupManager.createBackupPayload()
+    prefsRepo.setCustomPaletteHexes(listOf(0xFF111111, 0xFF222222, 0xFF333333, 0xFF444444, 0xFF555555))
+    prefsRepo.setExcludedMemoryMoodGroups(setOf(1, 2))
+
+    backupManager.restorePayload(
+      payload.copy(
+        preferences = payload.preferences.copy(
+          customPaletteHexes = emptyList(),
+          excludedMemoryMoodGroups = setOf(1, 2, 3, 4, 5),
+        ),
+      ),
+    )
+
+    val restored = prefsRepo.getCurrent()
+    assertEquals(DEFAULT_CUSTOM_PALETTE_HEXES, restored.customPaletteHexes)
+    assertTrue(restored.excludedMemoryMoodGroups.isEmpty())
+
+    // Wrong-sized palette and an empty / out-of-range exclusion set also replace this device's values.
+    prefsRepo.setCustomPaletteHexes(listOf(0xFF111111, 0xFF222222, 0xFF333333, 0xFF444444, 0xFF555555))
+    prefsRepo.setExcludedMemoryMoodGroups(setOf(1, 2))
+    backupManager.restorePayload(
+      payload.copy(
+        preferences = payload.preferences.copy(
+          customPaletteHexes = listOf(0xFF111111),
+          excludedMemoryMoodGroups = emptySet(),
+        ),
+      ),
+    )
+    assertEquals(DEFAULT_CUSTOM_PALETTE_HEXES, prefsRepo.getCurrent().customPaletteHexes)
+    assertTrue(prefsRepo.getCurrent().excludedMemoryMoodGroups.isEmpty())
+
+    backupManager.restorePayload(
+      payload.copy(preferences = payload.preferences.copy(excludedMemoryMoodGroups = setOf(0, 1, 6))),
+    )
+    assertEquals(setOf(1), prefsRepo.getCurrent().excludedMemoryMoodGroups)
   }
 
   @Test

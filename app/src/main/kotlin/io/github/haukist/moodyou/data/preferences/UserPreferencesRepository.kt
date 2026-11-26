@@ -468,13 +468,19 @@ class UserPreferencesRepository(
       prefs[Keys.PALETTE_ID] = enumValueOrDefault(paletteId, MoodPaletteId.FRESH_MINT).name
       prefs[Keys.USE_DYNAMIC_COLOR] = useDynamicColor
       prefs[Keys.AMOLED_DARK] = amoledDark
+      // Restore replaces the device's settings, so a backup without a valid custom palette or
+      // exclusion set resets them to defaults instead of keeping this device's previous values.
       if (customPaletteHexes.size == 5) {
         prefs[Keys.CUSTOM_PALETTE_HEXES] = encodePaletteHexes(customPaletteHexes)
+      } else {
+        prefs.remove(Keys.CUSTOM_PALETTE_HEXES)
       }
       prefs[Keys.START_OF_WEEK] = enumValueOrDefault(startOfWeek, WeekStartDay.SUNDAY).name
       prefs[Keys.ASK_AFTER_MIDNIGHT] = askAfterMidnight
       if (sanitizedExcluded.size < 5) {
         prefs[Keys.EXCLUDED_MEMORY_MOOD_GROUPS] = sanitizedExcluded.sorted().joinToString(",")
+      } else {
+        prefs.remove(Keys.EXCLUDED_MEMORY_MOOD_GROUPS)
       }
       prefs[Keys.MEMORIES_NOTIFICATION_ENABLED] = memoriesNotificationEnabled
     }

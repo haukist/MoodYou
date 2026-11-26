@@ -36,7 +36,7 @@
     <ID>LargeClass:DaylioImporter.kt:DaylioImporter</ID>
     <ID>LargeClass:MoodYouViewModel.kt:MoodYouViewModel : AndroidViewModel</ID>
     <ID>LongMethod:AchievementsCalculator.kt:AchievementsCalculator$fun compute: AchievementsSummary</ID>
-    <ID>LongMethod:BackupManager.kt:BackupManager$suspend fun createBackupPayload: MoodYouBackupV1</ID>
+    <ID>LongMethod:BackupManager.kt:BackupManager$private suspend fun readBackupPayload: MoodYouBackupV1</ID>
     <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseCsv: List&lt;ParsedDaylioEntry&gt;</ID>
     <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseDaylioJsonPayload: List&lt;ParsedDaylioEntry&gt;</ID>
     <ID>LongMethod:DefaultSeedData.kt:DefaultSeedData$fun defaultWritingTemplates: List&lt;WritingTemplateEntity&gt;</ID>
