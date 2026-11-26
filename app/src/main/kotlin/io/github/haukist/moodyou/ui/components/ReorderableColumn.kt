@@ -124,8 +124,8 @@ fun <T> ReorderableColumn(
     dragOffset = offset
   }
 
-  fun endDrag() {
-    val itemKey = draggingKey ?: return
+  fun endDrag(itemKey: Any) {
+    if (draggingKey != itemKey) return
     val order = localOrder
     draggingKey = null
     // Let the dropped item settle into its slot instead of jumping.
@@ -150,8 +150,8 @@ fun <T> ReorderableColumn(
             override fun Modifier.dragHandle(): Modifier = pointerInput(itemKey) {
               detectDragGestures(
                 onDragStart = { startDrag(itemKey) },
-                onDragEnd = { endDrag() },
-                onDragCancel = { endDrag() },
+                onDragEnd = { endDrag(itemKey) },
+                onDragCancel = { endDrag(itemKey) },
                 onDrag = { change, amount ->
                   change.consume()
                   drag(itemKey, amount.y)
