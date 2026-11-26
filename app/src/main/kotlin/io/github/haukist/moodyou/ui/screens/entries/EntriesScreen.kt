@@ -73,6 +73,18 @@ fun EntriesScreen(
   var previewPhotoPath by remember { mutableStateOf<String?>(null) }
   // Hoisted above the empty/non-empty branch so the position survives the list briefly emptying.
   val listState = rememberLazyListState()
+  val groupedDays = remember(entries) { groupEntriesByLogicalDate(entries) }
+  val showOnThisDayBanner = memoriesSnapshot.onThisDayItems.isNotEmpty()
+  // Tracked outside the branch too: an empty interlude must not reset the remembered leading key
+  // while listState still anchors on it.
+  KeepTopVisibleOnPrepend(
+    state = listState,
+    leadingKey = when {
+      groupedDays.isEmpty() -> null
+      showOnThisDayBanner -> ON_THIS_DAY_BANNER_KEY
+      else -> groupedDays.first().logicalDate
+    },
+  )
 
   Column(modifier = modifier.fillMaxSize()) {
     MonthHeader(
@@ -94,7 +106,7 @@ fun EntriesScreen(
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-          if (memoriesSnapshot.onThisDayItems.isNotEmpty()) {
+          if (showOnThisDayBanner) {
             OnThisDayBanner(
               count = memoriesSnapshot.onThisDayItems.size,
               leadLabel = memoriesSnapshot.onThisDayItems.first().label,
@@ -136,12 +148,6 @@ fun EntriesScreen(
         }
       }
     } else {
-      val groupedDays = remember(entries) { groupEntriesByLogicalDate(entries) }
-      val showOnThisDayBanner = memoriesSnapshot.onThisDayItems.isNotEmpty()
-      KeepTopVisibleOnPrepend(
-        state = listState,
-        leadingKey = if (showOnThisDayBanner) ON_THIS_DAY_BANNER_KEY else groupedDays.firstOrNull()?.logicalDate,
-      )
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -226,16 +232,21 @@ private class LeadingKeyHolder(var key: Any?)
  * new items are composed but before the list re-measures and re-anchors, so the "was at top"
  * reading still reflects the pre-change position; [LazyListState.requestScrollToItem] then wins
  * over the key-based anchoring in that same measure pass, without an extra frame.
+ *
+ * [leadingKey] is null while the list is empty; the last real key is kept so a later non-empty
+ * list is still compared against what [state] last anchored on.
  */
 @Composable
 private fun KeepTopVisibleOnPrepend(state: LazyListState, leadingKey: Any?) {
   val previous = remember(state) { LeadingKeyHolder(leadingKey) }
   SideEffect {
-    if (previous.key != leadingKey) {
-      previous.key = leadingKey
-      if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) {
-        state.requestScrollToItem(0)
-      }
+    if (leadingKey == null) return@SideEffect
+    val oldKey = previous.key
+    previous.key = leadingKey
+    if (oldKey != null && oldKey != leadingKey &&
+      state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+    ) {
+      state.requestScrollToItem(0)
     }
   }
 }

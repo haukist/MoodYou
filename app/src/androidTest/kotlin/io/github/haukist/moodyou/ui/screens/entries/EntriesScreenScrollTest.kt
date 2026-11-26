@@ -5,10 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +19,7 @@ import io.github.haukist.moodyou.ui.theme.MoodYouTheme
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,19 +86,40 @@ class EntriesScreenScrollTest {
   }
 
   @Test
+  fun newFirstDayGroup_staysVisible_afterAnEmptyInterlude() {
+    val update = setEntries(olderEntries)
+    composeRule.onNodeWithText("past-1").assertIsDisplayed()
+
+    update(emptyList())
+    composeRule.onNodeWithText("この月の記録はまだありません").assertIsDisplayed()
+
+    update(listOf(entryOn(0, "today-entry")) + olderEntries)
+
+    composeRule.onNodeWithText("today-entry").assertIsDisplayed()
+  }
+
+  @Test
   fun newFirstDayGroup_doesNotYankList_whenUserScrolledAway() {
     val update = setEntries(olderEntries)
     composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("past-15"))
+    assertTrue(isOnScreen("past-15"))
+    assertFalse(isOnScreen("past-1"))
 
     update(listOf(entryOn(0, "today-entry")) + olderEntries)
 
     composeRule.waitForIdle()
-    assertFalse(
-      composeRule.onNodeWithText("today-entry").isDisplayedSafely(),
-    )
-    composeRule.onNodeWithText("past-15").assertIsDisplayed()
+    assertFalse(isOnScreen("today-entry"))
+    assertTrue(isOnScreen("past-15"))
   }
 
-  private fun SemanticsNodeInteraction.isDisplayedSafely(): Boolean =
-    runCatching { assertIsDisplayed() }.isSuccess
+  /**
+   * True when a node with [text] overlaps the list viewport. Items scrolled out of a lazy list may
+   * have no semantics node at all, which counts as off screen rather than as an error.
+   */
+  private fun isOnScreen(text: String): Boolean {
+    val viewport = composeRule.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+    return composeRule.onAllNodesWithText(text).fetchSemanticsNodes().any { node ->
+      node.boundsInRoot.height > 0f && node.boundsInRoot.overlaps(viewport)
+    }
+  }
 }
