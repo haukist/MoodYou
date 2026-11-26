@@ -232,10 +232,15 @@ object PdfExporter {
         if (index > 0) startNewPage()
         val sliceTop = lineTops[slice.first].toFloat()
         val sliceBottom = lineBottoms[slice.last].toFloat()
+        // Only page-break edges are clipped to line bounds. The paragraph's outer edges open up to
+        // the page edges, like the unsplit path, so glyphs that overhang the first line's top or the
+        // last line's bottom (tall emoji, accents) are not cut off.
+        val clipTop = if (index == 0) sliceTop - cursorY else sliceTop
+        val clipBottom = if (index == slices.lastIndex) sliceTop + PAGE_HEIGHT - cursorY else sliceBottom
         val activeCanvas = canvas!!
         activeCanvas.save()
         activeCanvas.translate(x, cursorY - sliceTop)
-        activeCanvas.clipRect(-x, sliceTop, PAGE_WIDTH.toFloat(), sliceBottom)
+        activeCanvas.clipRect(-x, clipTop, PAGE_WIDTH - x, clipBottom)
         layout.draw(activeCanvas)
         activeCanvas.restore()
         cursorY += sliceBottom - sliceTop

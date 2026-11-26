@@ -1,6 +1,7 @@
 package io.github.haukist.moodyou.data.export
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,5 +51,53 @@ class PdfPaginationTest {
   fun emptyLayout_producesNoSlices() {
     val slices = PdfExporter.paginateTextLines(IntArray(0), IntArray(0), 100f, 748f)
     assertEquals(emptyList<IntRange>(), slices)
+  }
+
+  @Test
+  fun sliceExactlyFillingAvailableHeight_staysOnThatPage() {
+    val (tops, bottoms) = uniformLines(count = 7, lineHeight = 10)
+    val slices = PdfExporter.paginateTextLines(tops, bottoms, firstPageAvailable = 30f, fullPageAvailable = 40f)
+    // 3 * 10 == 30 and 4 * 10 == 40: a slice whose height equals the space left must not spill.
+    assertEquals(listOf(0..2, 3..6), slices)
+  }
+
+  @Test
+  fun lineOnePixelTooTall_movesToNextPage() {
+    val (tops, bottoms) = uniformLines(count = 4, lineHeight = 10)
+    val slices = PdfExporter.paginateTextLines(tops, bottoms, firstPageAvailable = 29f, fullPageAvailable = 40f)
+    assertEquals(listOf(0..1, 2..3), slices)
+  }
+
+  @Test
+  fun unevenLineHeights_areMeasuredFromEachSliceTop() {
+    // Lines of height 10, 30, 10, 25, 10 (e.g. headings or emoji-heavy lines mixed with body text).
+    val tops = intArrayOf(0, 10, 40, 50, 75)
+    val bottoms = intArrayOf(10, 40, 50, 75, 85)
+    val slices = PdfExporter.paginateTextLines(tops, bottoms, firstPageAvailable = 45f, fullPageAvailable = 40f)
+    // First page: 0..1 (40) fits 45 but adding line 2 (50) does not. Next page measures from y = 40.
+    assertEquals(listOf(0..1, 2..3, 4..4), slices)
+  }
+
+  @Test
+  fun lineTallerThanPageOnLaterPage_isEmittedAloneBetweenNormalSlices() {
+    val tops = intArrayOf(0, 10, 900)
+    val bottoms = intArrayOf(10, 900, 910)
+    val slices = PdfExporter.paginateTextLines(tops, bottoms, firstPageAvailable = 100f, fullPageAvailable = 748f)
+    assertEquals(listOf(0..0, 1..1, 2..2), slices)
+  }
+
+  @Test
+  fun firstPageSmallerThanFirstLine_stillPlacesFirstLineThere() {
+    // Callers ensure space for the first line beforehand; the helper itself only guarantees progress.
+    val (tops, bottoms) = uniformLines(count = 3, lineHeight = 10)
+    val slices = PdfExporter.paginateTextLines(tops, bottoms, firstPageAvailable = 0f, fullPageAvailable = 40f)
+    assertEquals(listOf(0..0, 1..2), slices)
+  }
+
+  @Test
+  fun mismatchedLineArrays_areRejected() {
+    assertThrows(IllegalArgumentException::class.java) {
+      PdfExporter.paginateTextLines(IntArray(2), IntArray(3), 100f, 748f)
+    }
   }
 }
