@@ -7,9 +7,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -195,7 +197,7 @@ object MediaStorageHelper {
 
   private fun flattenOntoWhiteIfNeeded(bitmap: Bitmap): Bitmap {
     if (!bitmap.hasAlpha()) return bitmap
-    val opaque = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+    val opaque = createBitmap(bitmap.width, bitmap.height)
     Canvas(opaque).apply {
       drawColor(Color.WHITE)
       drawBitmap(bitmap, 0f, 0f, null)
@@ -209,6 +211,6 @@ object MediaStorageHelper {
     val ratio = maxDim.toFloat() / maxSide.toFloat()
     val newW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
     val newH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(bitmap, newW, newH, true)
+    return bitmap.scale(newW, newH)
   }
 }

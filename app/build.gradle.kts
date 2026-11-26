@@ -133,6 +133,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.documentfile)
+  implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.glance.appwidget)
   implementation(libs.androidx.glance.material3)

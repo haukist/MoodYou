@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.reminder
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * Remembers the trigger time of the occurrence each reminder last delivered, so a later reschedule
@@ -26,6 +27,6 @@ internal object ReminderFireLog {
    */
   @SuppressLint("ApplySharedPref")
   fun record(context: Context, reminderId: Long, triggerAtMillis: Long) {
-    prefs(context).edit().putLong(key(reminderId), triggerAtMillis).commit()
+    prefs(context).edit(commit = true) { putLong(key(reminderId), triggerAtMillis) }
   }
 }

@@ -15,6 +15,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import androidx.core.graphics.withTranslation
 import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
 import io.github.haukist.moodyou.data.local.entity.MoodEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
@@ -208,10 +209,9 @@ object PdfExporter {
       if (layout.height + extraBottomGap <= PAGE_CONTENT_HEIGHT) {
         // Fits on one page: keep the paragraph together, moving to a new page if needed.
         ensureSpace(layout.height + extraBottomGap)
-        canvas!!.save()
-        canvas!!.translate(x, cursorY)
-        layout.draw(canvas!!)
-        canvas!!.restore()
+        canvas!!.withTranslation(x, cursorY) {
+          layout.draw(this)
+        }
         cursorY += layout.height + extraBottomGap
         return
       }
@@ -238,11 +238,10 @@ object PdfExporter {
         val clipTop = if (index == 0) sliceTop - cursorY else sliceTop
         val clipBottom = if (index == slices.lastIndex) sliceTop + PAGE_HEIGHT - cursorY else sliceBottom
         val activeCanvas = canvas!!
-        activeCanvas.save()
-        activeCanvas.translate(x, cursorY - sliceTop)
-        activeCanvas.clipRect(-x, clipTop, PAGE_WIDTH - x, clipBottom)
-        layout.draw(activeCanvas)
-        activeCanvas.restore()
+        activeCanvas.withTranslation(x, cursorY - sliceTop) {
+          clipRect(-x, clipTop, PAGE_WIDTH - x, clipBottom)
+          layout.draw(this)
+        }
         cursorY += sliceBottom - sliceTop
       }
       cursorY += extraBottomGap

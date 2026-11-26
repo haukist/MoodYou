@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.createBitmap
 import androidx.graphics.shapes.toPath
 import io.github.haukist.moodyou.domain.DailyMoodPoint
 import io.github.haukist.moodyou.ui.components.createMoodPolygon
@@ -20,7 +21,7 @@ object WidgetBitmapRenderer {
     colorArgb: Int,
     sizePx: Int = 96,
   ): Bitmap {
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(sizePx, sizePx)
     val canvas = Canvas(bmp)
     val w = sizePx.toFloat()
     val h = sizePx.toFloat()
@@ -113,7 +114,7 @@ object WidgetBitmapRenderer {
     widthPx: Int = 520,
     heightPx: Int = 180,
   ): Bitmap {
-    val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(widthPx, heightPx)
     val canvas = Canvas(bmp)
     val padX = 24f
     val padY = 18f

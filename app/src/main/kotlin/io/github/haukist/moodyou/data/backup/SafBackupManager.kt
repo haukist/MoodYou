@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
@@ -69,7 +70,7 @@ object SafBackupManager {
       return@withContext SafBackupResult(false, message = "バックアップ先フォルダが未設定です")
     }
 
-    val treeUri = runCatching { Uri.parse(rawUri) }.getOrNull()
+    val treeUri = runCatching { rawUri.toUri() }.getOrNull()
       ?: return@withContext SafBackupResult(false, message = "フォルダURIが不正です")
     val folder = DocumentFile.fromTreeUri(context, treeUri)
     if (folder == null || !folder.exists() || !folder.canWrite()) {

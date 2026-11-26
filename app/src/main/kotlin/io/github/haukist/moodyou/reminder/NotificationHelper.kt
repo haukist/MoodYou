@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -18,6 +17,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import io.github.haukist.moodyou.MoodYouApplication
 import io.github.haukist.moodyou.MainActivity
 import io.github.haukist.moodyou.R
@@ -197,7 +197,7 @@ object NotificationHelper {
 
     val openIntent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-      data = Uri.parse("moodyou://reminder/$notificationId/open")
+      data = "moodyou://reminder/$notificationId/open".toUri()
       putExtra(EXTRA_OPEN_QUICK_ENTRY, true)
       putExtra(EXTRA_NOTIFICATION_ID, notificationId)
     }
@@ -235,7 +235,7 @@ object NotificationHelper {
           )
           val moodIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            data = Uri.parse("moodyou://reminder/$notificationId/mood/${mood.id}")
+            data = "moodyou://reminder/$notificationId/mood/${mood.id}".toUri()
             putExtra(EXTRA_OPEN_QUICK_ENTRY, true)
             putExtra(EXTRA_PRESELECTED_MOOD_ID, mood.id)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
