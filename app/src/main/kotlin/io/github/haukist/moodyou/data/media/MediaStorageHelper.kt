@@ -89,19 +89,24 @@ object MediaStorageHelper {
         return@withContext null
       }
 
-      // Track every intermediate bitmap so native pixel memory is released even when a transform,
+      // Track the live bitmap so native pixel memory is released even when a transform,
       // compression, or file write throws midway.
-      val intermediates = mutableListOf(decoded)
+      var current: Bitmap = decoded
       var outFile: File? = null
       var saved = false
       try {
-        val rotated = applyExifOrientation(decoded, orientation)
-        if (rotated !== decoded) intermediates += rotated
-        val scaled = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
-        if (scaled !== rotated) intermediates += scaled
+        // Recycle each superseded bitmap once its replacement exists so at most two are alive.
+        fun advance(next: Bitmap) {
+          if (next !== current) {
+            current.recycle()
+            current = next
+          }
+        }
+        advance(applyExifOrientation(current, orientation))
+        advance(scaleDownIfNeeded(current, MAX_DIMENSION_PX))
         // JPEG has no alpha channel: transparent pixels (GIF/PNG/WebP stickers) would turn black.
-        val finalBitmap = flattenOntoWhiteIfNeeded(scaled)
-        if (finalBitmap !== scaled) intermediates += finalBitmap
+        advance(flattenOntoWhiteIfNeeded(current))
+        val finalBitmap = current
 
         val dir = File(context.filesDir, PHOTOS_DIR).apply { mkdirs() }
         val filename = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
@@ -121,7 +126,7 @@ object MediaStorageHelper {
           height = finalBitmap.height,
         )
       } finally {
-        intermediates.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+        if (!current.isRecycled) current.recycle()
         if (!saved) outFile?.delete()
       }
     }.getOrNull()

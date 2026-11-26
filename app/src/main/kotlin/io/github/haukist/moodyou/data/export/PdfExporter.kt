@@ -110,9 +110,12 @@ object PdfExporter {
       try {
         renderReport(doc, filtered, moods, scales, paletteHexArgb, filesDir, options, zoneId)
         doc.writeTo(out)
-      } finally {
-        doc.close()
+      } catch (e: Throwable) {
+        // Keep the original failure as the primary exception if closing also throws.
+        runCatching { doc.close() }.exceptionOrNull()?.let(e::addSuppressed)
+        throw e
       }
+      doc.close()
     }
     return filtered.size
   }
@@ -240,209 +243,216 @@ object PdfExporter {
       cursorY += extraBottomGap
     }
 
-    startNewPage()
+    try {
+      startNewPage()
 
-    if (options.includeSummaryPage) {
-      val activeCanvas = canvas!!
-      fillPaint.color = Color.rgb(235, 246, 240)
-      activeCanvas.drawRoundRect(
-        RectF(MARGIN_X, cursorY, PAGE_WIDTH - MARGIN_X, cursorY + 68f),
-        14f, 14f, fillPaint,
-      )
-      activeCanvas.drawText("Mood You レポート", MARGIN_X + 16f, cursorY + 26f, titlePaint)
-      val rangeText = "${options.periodLabel} (${options.startDate.format(dateHeaderFmt)} 〜 ${options.endDate.format(dateHeaderFmt)})"
-      activeCanvas.drawText(rangeText, MARGIN_X + 16f, cursorY + 48f, mutedPaint)
-      cursorY += 84f
+      if (options.includeSummaryPage) {
+        val activeCanvas = canvas!!
+        fillPaint.color = Color.rgb(235, 246, 240)
+        activeCanvas.drawRoundRect(
+          RectF(MARGIN_X, cursorY, PAGE_WIDTH - MARGIN_X, cursorY + 68f),
+          14f, 14f, fillPaint,
+        )
+        activeCanvas.drawText("Mood You レポート", MARGIN_X + 16f, cursorY + 26f, titlePaint)
+        val rangeText = "${options.periodLabel} (${options.startDate.format(dateHeaderFmt)} 〜 ${options.endDate.format(dateHeaderFmt)})"
+        activeCanvas.drawText(rangeText, MARGIN_X + 16f, cursorY + 48f, mutedPaint)
+        cursorY += 84f
 
-      val loggedDays = filtered.map { it.entry.logicalDate }.distinct().size
-      val avgMood = if (filtered.isEmpty()) 0.0 else filtered.map { it.mood.groupId }.average()
+        val loggedDays = filtered.map { it.entry.logicalDate }.distinct().size
+        val avgMood = if (filtered.isEmpty()) 0.0 else filtered.map { it.mood.groupId }.average()
 
-      val cardW = (CONTENT_WIDTH - 20f) / 3f
-      val kpis = listOf(
-        "総記録数" to "${filtered.size} 件",
-        "記録日数" to "$loggedDays 日",
-        "平均気分" to if (filtered.isEmpty()) "—" else String.format(Locale.US, "%.2f / 5.0", avgMood),
-      )
-      kpis.forEachIndexed { idx, (label, value) ->
-        val left = MARGIN_X + idx * (cardW + 10f)
-        val rect = RectF(left, cursorY, left + cardW, cursorY + 54f)
-        fillPaint.color = Color.rgb(248, 251, 249)
-        activeCanvas.drawRoundRect(rect, 10f, 10f, fillPaint)
-        activeCanvas.drawRoundRect(rect, 10f, 10f, strokePaint)
-        activeCanvas.drawText(label, left + 12f, cursorY + 19f, mutedPaint)
-        activeCanvas.drawText(value, left + 12f, cursorY + 41f, boldBodyPaint)
-      }
-      cursorY += 72f
-
-      if (options.includeCountsSection) {
-        drawWrappedText("気分の内訳", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
-        val moodCounts = StatsCalculator.calculateMoodGroupCounts(filtered)
-        val total = filtered.size.coerceAtLeast(1)
-        val tierNames = (5 downTo 1).associateWith { tier ->
-          moods.firstOrNull { it.groupId == tier && it.isDefault }?.name
-            ?: moods.firstOrNull { it.groupId == tier }?.name
-            ?: "Lv.$tier"
+        val cardW = (CONTENT_WIDTH - 20f) / 3f
+        val kpis = listOf(
+          "総記録数" to "${filtered.size} 件",
+          "記録日数" to "$loggedDays 日",
+          "平均気分" to if (filtered.isEmpty()) "—" else String.format(Locale.US, "%.2f / 5.0", avgMood),
+        )
+        kpis.forEachIndexed { idx, (label, value) ->
+          val left = MARGIN_X + idx * (cardW + 10f)
+          val rect = RectF(left, cursorY, left + cardW, cursorY + 54f)
+          fillPaint.color = Color.rgb(248, 251, 249)
+          activeCanvas.drawRoundRect(rect, 10f, 10f, fillPaint)
+          activeCanvas.drawRoundRect(rect, 10f, 10f, strokePaint)
+          activeCanvas.drawText(label, left + 12f, cursorY + 19f, mutedPaint)
+          activeCanvas.drawText(value, left + 12f, cursorY + 41f, boldBodyPaint)
         }
+        cursorY += 72f
 
-        for (tier in 5 downTo 1) {
-          ensureSpace(22f)
-          val count = moodCounts[tier] ?: 0
-          val pct = count * 100f / total
-          val c = canvas!!
-          val barColor = paletteHexArgb[tier] ?: Color.rgb(13, 122, 95)
+        if (options.includeCountsSection) {
+          drawWrappedText("気分の内訳", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
+          val moodCounts = StatsCalculator.calculateMoodGroupCounts(filtered)
+          val total = filtered.size.coerceAtLeast(1)
+          val tierNames = (5 downTo 1).associateWith { tier ->
+            moods.firstOrNull { it.groupId == tier && it.isDefault }?.name
+              ?: moods.firstOrNull { it.groupId == tier }?.name
+              ?: "Lv.$tier"
+          }
 
-          fillPaint.color = barColor
-          c.drawCircle(MARGIN_X + 7f, cursorY + 7f, 5.5f, fillPaint)
-          c.drawText(tierNames[tier].orEmpty(), MARGIN_X + 20f, cursorY + 11f, bodyPaint)
+          for (tier in 5 downTo 1) {
+            ensureSpace(22f)
+            val count = moodCounts[tier] ?: 0
+            val pct = count * 100f / total
+            val c = canvas!!
+            val barColor = paletteHexArgb[tier] ?: Color.rgb(13, 122, 95)
 
-          val barLeft = MARGIN_X + 115f
-          val barMaxW = CONTENT_WIDTH - 195f
-          fillPaint.color = Color.rgb(235, 240, 237)
-          c.drawRoundRect(RectF(barLeft, cursorY + 3f, barLeft + barMaxW, cursorY + 11f), 4f, 4f, fillPaint)
-          if (count > 0) {
             fillPaint.color = barColor
-            val fillW = (barMaxW * (count.toFloat() / total)).coerceAtLeast(6f)
-            c.drawRoundRect(RectF(barLeft, cursorY + 3f, barLeft + fillW, cursorY + 11f), 4f, 4f, fillPaint)
+            c.drawCircle(MARGIN_X + 7f, cursorY + 7f, 5.5f, fillPaint)
+            c.drawText(tierNames[tier].orEmpty(), MARGIN_X + 20f, cursorY + 11f, bodyPaint)
+
+            val barLeft = MARGIN_X + 115f
+            val barMaxW = CONTENT_WIDTH - 195f
+            fillPaint.color = Color.rgb(235, 240, 237)
+            c.drawRoundRect(RectF(barLeft, cursorY + 3f, barLeft + barMaxW, cursorY + 11f), 4f, 4f, fillPaint)
+            if (count > 0) {
+              fillPaint.color = barColor
+              val fillW = (barMaxW * (count.toFloat() / total)).coerceAtLeast(6f)
+              c.drawRoundRect(RectF(barLeft, cursorY + 3f, barLeft + fillW, cursorY + 11f), 4f, 4f, fillPaint)
+            }
+            val statTxt = String.format(Locale.JAPAN, "%d件 (%.0f%%)", count, pct)
+            c.drawText(statTxt, barLeft + barMaxW + 10f, cursorY + 11f, mutedPaint)
+            cursorY += 20f
           }
-          val statTxt = String.format(Locale.JAPAN, "%d件 (%.0f%%)", count, pct)
-          c.drawText(statTxt, barLeft + barMaxW + 10f, cursorY + 11f, mutedPaint)
+          cursorY += 10f
+
+          val activityCounts = StatsCalculator.calculateActivityCounts(filtered)
+          if (activityCounts.isNotEmpty()) {
+            drawWrappedText("よく記録したアクティビティ（上位10件）", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
+            for (actCount in activityCounts.take(10)) {
+              ensureSpace(18f)
+              val c = canvas!!
+              c.drawText("• ${actCount.activity.name}", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
+              val rightLabel = "${actCount.count}回"
+              val w = boldBodyPaint.measureText(rightLabel)
+              c.drawText(rightLabel, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
+              cursorY += 17f
+            }
+            cursorY += 10f
+          }
+
+          val scaleRows = scales.mapNotNull { scale ->
+            val vals = filtered.mapNotNull { item ->
+              item.scaleValues.firstOrNull { it.scaleId == scale.id }?.value
+            }
+            if (vals.isEmpty()) null else scale.name to (vals.average() to scale.maxValue())
+          }
+          if (scaleRows.isNotEmpty()) {
+            drawWrappedText("尺度の平均値", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
+            for ((scaleName, pair) in scaleRows) {
+              ensureSpace(18f)
+              val c = canvas!!
+              c.drawText("• $scaleName", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
+              val avgTxt = String.format(Locale.US, "平均 %.1f / %d", pair.first, pair.second)
+              val w = boldBodyPaint.measureText(avgTxt)
+              c.drawText(avgTxt, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
+              cursorY += 17f
+            }
+            cursorY += 10f
+          }
+        }
+
+        if (filtered.isNotEmpty()) {
+          startNewPage()
+        }
+      }
+
+      if (filtered.isEmpty()) {
+        drawWrappedText("指定された期間内の記録はありません。", bodyPaint, MARGIN_X, CONTENT_WIDTH, 8f)
+      } else {
+        drawWrappedText("記録一覧 (${filtered.size}件)", headingPaint, MARGIN_X, CONTENT_WIDTH, 8f)
+
+        for (item in filtered) {
+          val dateText = runCatching {
+            LogicalDateHelper.parseDate(item.entry.logicalDate).format(dateHeaderFmt)
+          }.getOrElse { item.entry.logicalDate }
+          val timeText = LogicalDateHelper.formatTime(item.entry.timestampUtc, zoneId)
+          val tierColor = paletteHexArgb[item.mood.groupId] ?: Color.rgb(13, 122, 95)
+
+          ensureSpace(56f)
+          val headerCanvas = canvas!!
+          fillPaint.color = tierColor
+          headerCanvas.drawCircle(MARGIN_X + 8f, cursorY + 9f, 6.5f, fillPaint)
+
+          val headerLine = "$dateText $timeText  •  ${item.mood.name}" +
+            if (item.entry.isFavorite) " ★" else ""
+          headerCanvas.drawText(headerLine, MARGIN_X + 22f, cursorY + 13f, boldBodyPaint)
           cursorY += 20f
-        }
-        cursorY += 10f
 
-        val activityCounts = StatsCalculator.calculateActivityCounts(filtered)
-        if (activityCounts.isNotEmpty()) {
-          drawWrappedText("よく記録したアクティビティ（上位10件）", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
-          for (actCount in activityCounts.take(10)) {
-            ensureSpace(18f)
-            val c = canvas!!
-            c.drawText("• ${actCount.activity.name}", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
-            val rightLabel = "${actCount.count}回"
-            val w = boldBodyPaint.measureText(rightLabel)
-            c.drawText(rightLabel, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
-            cursorY += 17f
+          if (item.activities.isNotEmpty()) {
+            val actText = "活動: " + item.activities.joinToString(" / ") { it.name }
+            drawWrappedText(actText, mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
           }
-          cursorY += 10f
-        }
 
-        val scaleRows = scales.mapNotNull { scale ->
-          val vals = filtered.mapNotNull { item ->
-            item.scaleValues.firstOrNull { it.scaleId == scale.id }?.value
-          }
-          if (vals.isEmpty()) null else scale.name to (vals.average() to scale.maxValue())
-        }
-        if (scaleRows.isNotEmpty()) {
-          drawWrappedText("尺度の平均値", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
-          for ((scaleName, pair) in scaleRows) {
-            ensureSpace(18f)
-            val c = canvas!!
-            c.drawText("• $scaleName", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
-            val avgTxt = String.format(Locale.US, "平均 %.1f / %d", pair.first, pair.second)
-            val w = boldBodyPaint.measureText(avgTxt)
-            c.drawText(avgTxt, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
-            cursorY += 17f
-          }
-          cursorY += 10f
-        }
-      }
-
-      if (filtered.isNotEmpty()) {
-        startNewPage()
-      }
-    }
-
-    if (filtered.isEmpty()) {
-      drawWrappedText("指定された期間内の記録はありません。", bodyPaint, MARGIN_X, CONTENT_WIDTH, 8f)
-    } else {
-      drawWrappedText("記録一覧 (${filtered.size}件)", headingPaint, MARGIN_X, CONTENT_WIDTH, 8f)
-
-      for (item in filtered) {
-        val dateText = runCatching {
-          LogicalDateHelper.parseDate(item.entry.logicalDate).format(dateHeaderFmt)
-        }.getOrElse { item.entry.logicalDate }
-        val timeText = LogicalDateHelper.formatTime(item.entry.timestampUtc, zoneId)
-        val tierColor = paletteHexArgb[item.mood.groupId] ?: Color.rgb(13, 122, 95)
-
-        ensureSpace(56f)
-        val headerCanvas = canvas!!
-        fillPaint.color = tierColor
-        headerCanvas.drawCircle(MARGIN_X + 8f, cursorY + 9f, 6.5f, fillPaint)
-
-        val headerLine = "$dateText $timeText  •  ${item.mood.name}" +
-          if (item.entry.isFavorite) " ★" else ""
-        headerCanvas.drawText(headerLine, MARGIN_X + 22f, cursorY + 13f, boldBodyPaint)
-        cursorY += 20f
-
-        if (item.activities.isNotEmpty()) {
-          val actText = "活動: " + item.activities.joinToString(" / ") { it.name }
-          drawWrappedText(actText, mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
-        }
-
-        if (item.scaleValues.isNotEmpty()) {
-          val scaleText = item.scaleValues.mapNotNull { sv ->
-            val scale = scalesById[sv.scaleId] ?: return@mapNotNull null
-            "${scale.name}: ${scale.labelForValue(sv.value)}"
-          }.joinToString("  |  ")
-          if (scaleText.isNotBlank()) {
-            drawWrappedText("尺度: $scaleText", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
-          }
-        }
-
-        if (item.entry.noteTitle.isNotBlank()) {
-          drawWrappedText(item.entry.noteTitle, boldBodyPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 2f)
-        }
-
-        val cleanedNote = MarkdownFormatter.stripMarkdown(item.entry.noteText).trim()
-        if (cleanedNote.isNotBlank()) {
-          drawWrappedText(cleanedNote, bodyPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
-        }
-
-        if (options.includeVoiceMemoInfo && item.voiceMemos.isNotEmpty()) {
-          val durations = item.voiceMemos.joinToString(", ") {
-            val sec = (it.durationMs / 1000L).coerceAtLeast(1L)
-            "${sec}秒"
-          }
-          drawWrappedText("音声メモ: ${item.voiceMemos.size}件 ($durations)", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
-        }
-
-        if (options.includePhotos && filesDir != null && item.photos.isNotEmpty()) {
-          val thumbSize = 84f
-          val gap = 8f
-          val perRow = ((CONTENT_WIDTH - 22) / (thumbSize + gap).toInt()).coerceAtLeast(1)
-          val rowsNeeded = (item.photos.size + perRow - 1) / perRow
-          var drawnInRow = 0
-          for (photo in item.photos) {
-            if (drawnInRow == 0) {
-              ensureSpace(thumbSize + 8f)
-            }
-            val photoFile = MediaPathValidator.resolveSafeMediaFile(filesDir, photo.relativePath)
-            val bitmap = photoFile?.let { decodeDownsampledBitmap(it, 200) }
-            if (bitmap != null) {
-              val x = MARGIN_X + 22f + drawnInRow * (thumbSize + gap)
-              try {
-                drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
-              } finally {
-                bitmap.recycle()
-              }
-              drawnInRow++
-              if (drawnInRow >= perRow) {
-                cursorY += thumbSize + gap
-                drawnInRow = 0
-              }
+          if (item.scaleValues.isNotEmpty()) {
+            val scaleText = item.scaleValues.mapNotNull { sv ->
+              val scale = scalesById[sv.scaleId] ?: return@mapNotNull null
+              "${scale.name}: ${scale.labelForValue(sv.value)}"
+            }.joinToString("  |  ")
+            if (scaleText.isNotBlank()) {
+              drawWrappedText("尺度: $scaleText", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
             }
           }
-          if (drawnInRow > 0 || rowsNeeded == 0) {
-            cursorY += thumbSize + 6f
+
+          if (item.entry.noteTitle.isNotBlank()) {
+            drawWrappedText(item.entry.noteTitle, boldBodyPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 2f)
           }
+
+          val cleanedNote = MarkdownFormatter.stripMarkdown(item.entry.noteText).trim()
+          if (cleanedNote.isNotBlank()) {
+            drawWrappedText(cleanedNote, bodyPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
+          }
+
+          if (options.includeVoiceMemoInfo && item.voiceMemos.isNotEmpty()) {
+            val durations = item.voiceMemos.joinToString(", ") {
+              val sec = (it.durationMs / 1000L).coerceAtLeast(1L)
+              "${sec}秒"
+            }
+            drawWrappedText("音声メモ: ${item.voiceMemos.size}件 ($durations)", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
+          }
+
+          if (options.includePhotos && filesDir != null && item.photos.isNotEmpty()) {
+            val thumbSize = 84f
+            val gap = 8f
+            val perRow = ((CONTENT_WIDTH - 22) / (thumbSize + gap).toInt()).coerceAtLeast(1)
+            val rowsNeeded = (item.photos.size + perRow - 1) / perRow
+            var drawnInRow = 0
+            for (photo in item.photos) {
+              if (drawnInRow == 0) {
+                ensureSpace(thumbSize + 8f)
+              }
+              val photoFile = MediaPathValidator.resolveSafeMediaFile(filesDir, photo.relativePath)
+              val bitmap = photoFile?.let { decodeDownsampledBitmap(it, 200) }
+              if (bitmap != null) {
+                val x = MARGIN_X + 22f + drawnInRow * (thumbSize + gap)
+                try {
+                  drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
+                } finally {
+                  bitmap.recycle()
+                }
+                drawnInRow++
+                if (drawnInRow >= perRow) {
+                  cursorY += thumbSize + gap
+                  drawnInRow = 0
+                }
+              }
+            }
+            if (drawnInRow > 0 || rowsNeeded == 0) {
+              cursorY += thumbSize + 6f
+            }
+          }
+
+          ensureSpace(12f)
+          canvas!!.drawLine(MARGIN_X, cursorY + 2f, PAGE_WIDTH - MARGIN_X, cursorY + 2f, strokePaint)
+          cursorY += 12f
         }
-
-        ensureSpace(12f)
-        canvas!!.drawLine(MARGIN_X, cursorY + 2f, PAGE_WIDTH - MARGIN_X, cursorY + 2f, strokePaint)
-        cursorY += 12f
       }
-    }
 
-    finishPage()
+      finishPage()
+    } catch (e: Throwable) {
+      // An unfinished page makes PdfDocument.close() throw before freeing native memory and would
+      // hide [e]; finish it (without the footer) so the caller can close the document.
+      runCatching { currentPage?.let(doc::finishPage) }.exceptionOrNull()?.let(e::addSuppressed)
+      throw e
+    }
   }
 
   fun writeTempPdfForShare(
