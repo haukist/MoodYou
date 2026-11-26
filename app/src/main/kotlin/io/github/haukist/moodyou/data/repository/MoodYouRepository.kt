@@ -233,8 +233,10 @@ class MoodYouRepository internal constructor(
     return activityDao.insertGroup(ActivityGroupEntity(name = name.trim(), sortOrder = nextSort))
   }
 
+  // Field-level updates: writing a whole (possibly stale) UI snapshot could undo a reorder or an
+  // archive toggle that landed after the snapshot was taken.
   suspend fun updateActivityGroupName(group: ActivityGroupEntity, newName: String) {
-    activityDao.updateGroup(group.copy(name = newName.trim()))
+    activityDao.updateGroupName(group.id, newName.trim())
   }
 
   suspend fun setActivityGroupArchived(groupId: Long, archived: Boolean) {
@@ -276,7 +278,7 @@ class MoodYouRepository internal constructor(
   }
 
   suspend fun updateActivity(activity: ActivityEntity, name: String, iconKey: String) {
-    activityDao.updateActivity(activity.copy(name = name.trim(), iconKey = iconKey))
+    activityDao.updateActivityDetails(activity.id, name.trim(), iconKey)
   }
 
   suspend fun setActivityArchived(id: Long, archived: Boolean) {
@@ -362,6 +364,35 @@ class MoodYouRepository internal constructor(
 
   suspend fun setScaleArchived(id: Long, archived: Boolean) {
     scaleDao.setArchived(id, archived)
+  }
+
+  /**
+   * Updates a scale's name, icon, and (for text scales) its step labels. The scale type is kept, so
+   * values already recorded stay valid.
+   */
+  suspend fun updateScaleDetails(scale: ScaleEntity, name: String, iconKey: String, labels: List<String>) {
+    // Only the edited columns are written, so sort order and archive state are never rolled back.
+    database.withTransaction {
+      scaleDao.updateNameAndIcon(scale.id, name.trim(), iconKey)
+      if (scale.scaleType == ScaleEntity.TYPE_TEXT_5) {
+        scaleDao.updateLabels(scale.id, ScaleEntity.encodeLabels(labels))
+      }
+    }
+  }
+
+  /** Persists [orderedScaleIds] as the new scale order (index becomes the sort order). */
+  suspend fun reorderScales(orderedScaleIds: List<Long>) {
+    database.withTransaction {
+      orderedScaleIds.forEachIndexed { index, id -> scaleDao.setSortOrder(id, index) }
+    }
+  }
+
+  /** Number of entries that would lose a recorded value if [id] were deleted. */
+  suspend fun countEntriesUsingScale(id: Long): Int = scaleDao.countEntriesUsingScale(id)
+
+  /** Deletes the scale together with every value recorded for it. */
+  suspend fun deleteScale(id: Long) {
+    scaleDao.deleteScaleById(id)
   }
 
   // Writing Template CRUD

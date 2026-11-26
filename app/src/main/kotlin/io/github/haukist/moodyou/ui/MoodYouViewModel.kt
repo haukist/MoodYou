@@ -641,6 +641,21 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { repository.setScaleArchived(id, archived) }
   }
 
+  fun updateScale(scale: ScaleEntity, name: String, iconKey: String, labels: List<String>) {
+    if (name.isBlank()) return
+    viewModelScope.launch { repository.updateScaleDetails(scale, name, iconKey, labels) }
+  }
+
+  fun reorderScales(orderedScaleIds: List<Long>) {
+    viewModelScope.launch { repository.reorderScales(orderedScaleIds) }
+  }
+
+  suspend fun countEntriesUsingScale(id: Long): Int = repository.countEntriesUsingScale(id)
+
+  fun deleteScale(id: Long) {
+    viewModelScope.launch { repository.deleteScale(id) }
+  }
+
   // Writing Templates
   fun addWritingTemplate(title: String, bodyMarkdown: String, iconKey: String) {
     if (title.isBlank()) return

@@ -26,6 +26,7 @@ import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.local.entity.EntryPhotoEntity
 import io.github.haukist.moodyou.data.local.entity.EntryVoiceMemoEntity
 import io.github.haukist.moodyou.data.local.entity.MilestoneEntity
+import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.media.MediaStorageHelper
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.data.repository.MediaReferenceLookup
@@ -1557,11 +1558,29 @@ class MoodYouDatabaseTest {
     repository.reorderActivityGroups(listOf(groupC, groupA, groupB))
     assertEquals(listOf(groupC, groupA, groupB), dao.getAllGroups().map { it.id }.filter { it in mine })
 
+    val staleA1 = dao.getAllActivities().first { it.id == a1 }
+    val staleGroupA = dao.getAllGroups().first { it.id == groupA }
     repository.reorderActivities(listOf(a3, a1, a2))
     assertEquals(
       listOf(a3, a1, a2),
       dao.getAllActivities().filter { it.groupId == groupA }.map { it.id },
     )
+
+    // Edits saved from snapshots taken before a reorder/archive must not roll those back.
+    repository.setActivityArchived(a1, true)
+    repository.updateActivity(staleA1, "a1 renamed", "sleep")
+    val editedA1 = dao.getAllActivities().first { it.id == a1 }
+    assertEquals("a1 renamed", editedA1.name)
+    assertTrue(editedA1.isArchived)
+    assertEquals(1, editedA1.sortOrder)
+    repository.setActivityArchived(a1, false)
+    repository.setActivityGroupArchived(groupA, true)
+    repository.updateActivityGroupName(staleGroupA, "A renamed")
+    val editedGroupA = dao.getAllGroups().first { it.id == groupA }
+    assertEquals("A renamed", editedGroupA.name)
+    assertTrue(editedGroupA.isArchived)
+    assertEquals(1, editedGroupA.sortOrder)
+    repository.setActivityGroupArchived(groupA, false)
 
     // Moved activities are appended after the target's existing ones, in the requested order;
     // an activity already in the target group is ignored.
@@ -1607,5 +1626,57 @@ class MoodYouDatabaseTest {
     val created = setOf(a1, a2, a3, b1)
     assertEquals(setOf(b1, a3), dao.getAllActivities().map { it.id }.filter { it in created }.toSet())
     assertEquals(0, repository.countEntriesUsingActivityGroup(groupA))
+  }
+
+  @Test
+  fun scaleReorderUpdateAndDelete_persistAndCascade() = runTest {
+    repository.ensureInitialized()
+    val dao = db.scaleDao()
+    val mood = repository.observeActiveMoods().first().first()
+    val text = repository.addScale("text", "star", ScaleEntity.TYPE_TEXT_5, listOf("a", "b", "c", "d", "e"))
+    val number = repository.addScale("number", "star", ScaleEntity.TYPE_NUMBER_10, emptyList())
+    val mine = setOf(text, number)
+
+    repository.reorderScales(listOf(number, text))
+    assertEquals(listOf(number, text), dao.getAllScales().map { it.id }.filter { it in mine })
+
+    // Every step label is replaced; the type is kept even if labels are passed for a numeric scale.
+    val textScale = dao.getAllScales().first { it.id == text }
+    repository.updateScaleDetails(textScale, " renamed ", "sleep", listOf("1", "2", "3", "4", "5"))
+    val updatedText = dao.getAllScales().first { it.id == text }
+    assertEquals("renamed", updatedText.name)
+    assertEquals("sleep", updatedText.iconKey)
+    assertEquals(listOf("1", "2", "3", "4", "5"), updatedText.parsedLabels())
+    // Saving an edit from a stale snapshot must not roll back archive state or sort order.
+    repository.setScaleArchived(text, true)
+    repository.reorderScales(listOf(text, number))
+    repository.updateScaleDetails(textScale, "renamed", "sleep", listOf("1", "2", "3", "4", "5"))
+    assertTrue(dao.getAllScales().first { it.id == text }.isArchived)
+    assertEquals(listOf(text, number), dao.getAllScales().map { it.id }.filter { it in mine })
+
+    val numberScale = dao.getAllScales().first { it.id == number }
+    repository.updateScaleDetails(numberScale, "number", "star", listOf("x"))
+    val updatedNumber = dao.getAllScales().first { it.id == number }
+    assertEquals(ScaleEntity.TYPE_NUMBER_10, updatedNumber.scaleType)
+    assertEquals(numberScale.labelsJson, updatedNumber.labelsJson)
+
+    val entryId = repository.saveEntry(
+      entryId = null,
+      moodId = mood.id,
+      timestampUtc = 1_795_300_000_000L,
+      logicalDate = LocalDate.of(2026, 11, 22),
+      noteTitle = "",
+      noteText = "",
+      isFavorite = false,
+      activityIds = emptySet(),
+      scaleValues = mapOf(text to 3, number to 7),
+    )
+    assertEquals(1, repository.countEntriesUsingScale(text))
+
+    repository.deleteScale(text)
+    assertFalse(dao.getAllScales().any { it.id == text })
+    assertEquals(0, repository.countEntriesUsingScale(text))
+    val remaining = repository.getEntryWithDetails(entryId)!!.scaleValues
+    assertEquals(listOf(number), remaining.map { it.scaleId })
   }
 }

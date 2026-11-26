@@ -47,6 +47,9 @@ interface ActivityDao {
   @Query("UPDATE activity_groups SET is_collapsed = :collapsed WHERE id = :id")
   suspend fun setGroupCollapsed(id: Long, collapsed: Boolean)
 
+  @Query("UPDATE activity_groups SET name = :name WHERE id = :id")
+  suspend fun updateGroupName(id: Long, name: String)
+
   @Query("UPDATE activity_groups SET sort_order = :sortOrder WHERE id = :id")
   suspend fun setGroupSortOrder(id: Long, sortOrder: Int)
 
@@ -75,6 +78,9 @@ interface ActivityDao {
 
   @Query("UPDATE activities SET is_archived = :archived WHERE id = :id")
   suspend fun setActivityArchived(id: Long, archived: Boolean)
+
+  @Query("UPDATE activities SET name = :name, icon_key = :iconKey WHERE id = :id")
+  suspend fun updateActivityDetails(id: Long, name: String, iconKey: String)
 
   @Query("UPDATE activities SET sort_order = :sortOrder WHERE id = :id")
   suspend fun setActivitySortOrder(id: Long, sortOrder: Int)

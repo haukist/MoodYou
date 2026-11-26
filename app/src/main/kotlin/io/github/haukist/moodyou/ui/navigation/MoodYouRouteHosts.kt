@@ -440,6 +440,10 @@ internal fun EditScalesRouteHost(
     onAddPreset = viewModel::addPresetScale,
     onAddCustom = viewModel::addScale,
     onSetArchived = viewModel::setScaleArchived,
+    onUpdate = viewModel::updateScale,
+    onReorder = viewModel::reorderScales,
+    onDelete = viewModel::deleteScale,
+    countEntriesUsingScale = viewModel::countEntriesUsingScale,
     onBack = onBack,
   )
 }

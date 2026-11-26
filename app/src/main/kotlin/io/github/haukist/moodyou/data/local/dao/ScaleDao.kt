@@ -34,6 +34,23 @@ interface ScaleDao {
   @Query("UPDATE scales SET is_archived = :archived WHERE id = :id")
   suspend fun setArchived(id: Long, archived: Boolean)
 
+  @Query("UPDATE scales SET name = :name, icon_key = :iconKey WHERE id = :id")
+  suspend fun updateNameAndIcon(id: Long, name: String, iconKey: String)
+
+  @Query("UPDATE scales SET labels_json = :labelsJson WHERE id = :id")
+  suspend fun updateLabels(id: Long, labelsJson: String)
+
+  @Query("UPDATE scales SET sort_order = :sortOrder WHERE id = :id")
+  suspend fun setSortOrder(id: Long, sortOrder: Int)
+
+  /** Number of entries that recorded a value for [scaleId]. */
+  @Query("SELECT COUNT(*) FROM entry_scale_values WHERE scale_id = :scaleId")
+  suspend fun countEntriesUsingScale(scaleId: Long): Int
+
+  /** Deleting a scale cascades to the values recorded for it. */
+  @Query("DELETE FROM scales WHERE id = :id")
+  suspend fun deleteScaleById(id: Long)
+
   @Query("DELETE FROM scales")
   suspend fun clearScales()
 }
