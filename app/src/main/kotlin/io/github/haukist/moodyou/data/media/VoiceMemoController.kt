@@ -1,9 +1,14 @@
 package io.github.haukist.moodyou.data.media
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lifecycle-safe wrapper around [MediaRecorder] and [MediaPlayer] for voice memos.
@@ -29,7 +35,14 @@ import java.io.File
 class VoiceMemoController(
   context: Context,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  /** Longest single recording; it stops on its own at this length. */
+  val maxRecordingMs: Long = MAX_RECORDING_MS,
 ) {
+  init {
+    // MediaRecorder treats 0 or less as "no limit" and takes an Int.
+    require(maxRecordingMs in 1L..Int.MAX_VALUE.toLong()) { "maxRecordingMs out of range: $maxRecordingMs" }
+  }
+
   private val appContext = context.applicationContext
   private val recordStartMutex = Mutex()
 
@@ -37,6 +50,18 @@ class VoiceMemoController(
   private var activeRecordFile: File? = null
   private var activeRelativePath: String? = null
   private var recordStartElapsedMs: Long = 0L
+  private var activeLimitFlag: AtomicBoolean? = null
+  private var recordingFocus: AudioFocusRequest? = null
+  private val _recordingAutoStopCount = MutableStateFlow(0)
+
+  /**
+   * Incremented whenever a recording stops on its own at [maxRecordingMs]. The file is kept;
+   * the UI should call [stopRecording] to collect it.
+   */
+  val recordingAutoStopCount: StateFlow<Int> = _recordingAutoStopCount.asStateFlow()
+
+  private val audioFocus = SpeechAudioFocus(appContext.getSystemService(AudioManager::class.java))
+  private var playbackFocus: AudioFocusRequest? = null
 
   private var player: MediaPlayer? = null
   private var playerPrepared: Boolean = false
@@ -53,6 +78,8 @@ class VoiceMemoController(
     val file: File,
     val relativePath: String,
     val startedAtElapsedMs: Long,
+    /** Set by the recorder's info listener, which is attached before recording starts. */
+    val limitReached: AtomicBoolean,
   )
 
   /**
@@ -65,17 +92,30 @@ class VoiceMemoController(
   suspend fun startRecording(): String? = recordStartMutex.withLock {
     stopRecording(discard = true)
     stopPlayback()
+    // Taken before starting so other apps' audio is already paused when the microphone opens.
+    // Recording keeps going if another app takes the focus later.
+    val focus = audioFocus.request(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {}
     val started = withContext(NonCancellable + ioDispatcher) { prepareAndStartRecorder() }
-      ?: return@withLock null
-    if (!currentCoroutineContext().isActive) {
-      withContext(NonCancellable + ioDispatcher) { discardStartedRecording(started) }
+    if (started == null || !currentCoroutineContext().isActive) {
+      started?.let { withContext(NonCancellable + ioDispatcher) { discardStartedRecording(it) } }
+      audioFocus.abandon(focus)
       return@withLock null
     }
     recorder = started.recorder
     activeRecordFile = started.file
     activeRelativePath = started.relativePath
     recordStartElapsedMs = started.startedAtElapsedMs
+    activeLimitFlag = started.limitReached
+    recordingFocus = focus
+    // The limit may already have been hit before this point (very short limits).
+    if (started.limitReached.get()) onRecordingLimitReached()
     started.relativePath
+  }
+
+  private fun onRecordingLimitReached() {
+    audioFocus.abandon(recordingFocus)
+    recordingFocus = null
+    _recordingAutoStopCount.value += 1
   }
 
   private fun prepareAndStartRecorder(): StartedRecording? {
@@ -99,9 +139,19 @@ class VoiceMemoController(
       rec.setAudioEncodingBitRate(96_000)
       rec.setAudioSamplingRate(44_100)
       rec.setOutputFile(file.absolutePath)
+      // Bounds a forgotten recording (~22 MB at 96 kbps) so it stays well within backup limits.
+      rec.setMaxDuration(maxRecordingMs.toInt())
+      val limitReached = AtomicBoolean(false)
+      // Attached before start() so the event cannot be missed. Events are delivered on the main
+      // looper because this thread has none.
+      rec.setOnInfoListener { mr, what, _ ->
+        if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED && !limitReached.getAndSet(true)) {
+          if (mr === recorder) onRecordingLimitReached()
+        }
+      }
       rec.prepare()
       rec.start()
-      StartedRecording(rec, file, relativePath, SystemClock.elapsedRealtime())
+      StartedRecording(rec, file, relativePath, SystemClock.elapsedRealtime(), limitReached)
     } catch (e: Exception) {
       Log.w(TAG, "Failed to start voice memo recording", e)
       rec?.let { runCatching { it.release() } }
@@ -121,25 +171,28 @@ class VoiceMemoController(
     val rec = recorder ?: return null
     val path = activeRelativePath
     val file = activeRecordFile
-    val duration = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(500L)
+    val elapsed = SystemClock.elapsedRealtime() - recordStartElapsedMs
+    // The native recorder can finish at the limit before its info event reaches the main thread,
+    // so reaching the limit by elapsed time counts as well.
+    val limitReached = activeLimitFlag?.get() == true || elapsed >= maxRecordingMs
+    val duration = if (limitReached) maxRecordingMs else elapsed.coerceAtLeast(500L)
     recorder = null
     activeRecordFile = null
     activeRelativePath = null
+    activeLimitFlag = null
+    audioFocus.abandon(recordingFocus)
+    recordingFocus = null
 
-    return runCatching {
-      rec.stop()
-      rec.release()
-      if (discard || path == null || file == null || !file.exists()) {
-        file?.delete()
-        null
-      } else {
-        path to duration
-      }
-    }.getOrElse {
-      runCatching { rec.release() }
+    // After MAX_DURATION_REACHED the recorder has already finalized the file and stop() fails; the
+    // recording must be kept in that case rather than thrown away.
+    val stopped = limitReached || runCatching { rec.stop() }.isSuccess
+    runCatching { rec.release() }
+    val output = file?.takeIf { stopped && !discard && it.exists() }
+    if (output == null || path == null) {
       file?.delete()
-      null
+      return null
     }
+    return path to duration
   }
 
   /**
@@ -174,9 +227,21 @@ class VoiceMemoController(
         if (player === failed) stopPlayback()
         true
       }
+      created.setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build(),
+      )
       player = created
       playerPrepared = false
       _playingPathState.value = relativePath
+      // Pause other audio while a memo plays, and stop when another app takes the focus.
+      playbackFocus = audioFocus.request(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+          if (player === created) stopPlayback()
+        }
+      }
       created.prepareAsync()
       true
     } catch (e: Exception) {
@@ -204,6 +269,8 @@ class VoiceMemoController(
     player = null
     playerPrepared = false
     _playingPathState.value = null
+    audioFocus.abandon(playbackFocus)
+    playbackFocus = null
     // release() is valid in every MediaPlayer state (including Preparing) and stops playback.
     mp?.let { runCatching { it.release() } }
   }
@@ -219,7 +286,30 @@ class VoiceMemoController(
     stopPlayback()
   }
 
-  private companion object {
-    const val TAG = "VoiceMemoController"
+  companion object {
+    private const val TAG = "VoiceMemoController"
+
+    /** Longest single voice memo; recording stops on its own at this length. */
+    const val MAX_RECORDING_MS = 30L * 60L * 1000L
+  }
+}
+
+/** Audio focus for voice memos (speech). Best effort: a denial never blocks recording or playback. */
+private class SpeechAudioFocus(private val audioManager: AudioManager?) {
+  fun request(gain: Int, onChange: (Int) -> Unit): AudioFocusRequest? {
+    val manager = audioManager ?: return null
+    val attributes = AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+      .build()
+    val request = AudioFocusRequest.Builder(gain)
+      .setAudioAttributes(attributes)
+      .setOnAudioFocusChangeListener(onChange, Handler(Looper.getMainLooper()))
+      .build()
+    return request.takeIf { manager.requestAudioFocus(it) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }
+  }
+
+  fun abandon(request: AudioFocusRequest?) {
+    request?.let { audioManager?.abandonAudioFocusRequest(it) }
   }
 }

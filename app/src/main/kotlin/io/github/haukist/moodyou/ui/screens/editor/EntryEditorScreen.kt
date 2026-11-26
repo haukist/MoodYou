@@ -140,6 +140,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -323,6 +324,22 @@ fun EntryEditorScreen(
         newlyCreatedMediaPaths = newlyCreatedMediaPaths + relPath
       }
       isRecordingAudio = false
+    }
+  }
+
+  // A recording that hit the length limit has already stopped: attach it like a manual stop.
+  val latestFinishActiveRecording by rememberUpdatedState(finishActiveRecording)
+  LaunchedEffect(voiceMemoController) {
+    val controller = voiceMemoController ?: return@LaunchedEffect
+    // drop(1): the controller outlives this screen, so ignore the count it already had.
+    controller.recordingAutoStopCount.drop(1).collect {
+      if (isRecordingAudio) {
+        latestFinishActiveRecording()
+        // Not awaited here so a showing snackbar never delays handling the next event.
+        launch {
+          snackbarHostState.showSnackbar("録音は最長${controller.maxRecordingMs / 60_000}分のため自動で停止しました")
+        }
+      }
     }
   }
 
