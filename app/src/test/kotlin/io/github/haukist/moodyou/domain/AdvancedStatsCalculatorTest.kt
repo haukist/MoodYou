@@ -57,6 +57,19 @@ class AdvancedStatsCalculatorTest {
     val tiredInf = influences.first { it.activity.id == tired.id }
     assertTrue(exInf.delta > 2f)
     assertTrue(tiredInf.delta < -2f)
+    // The single-pass "without" average matches the definition: mean mood of entries lacking it.
+    val withoutExercise = entries.filter { e -> e.activities.none { it.id == exercise.id } }
+    assertEquals(
+      withoutExercise.map { it.mood.groupId.toFloat() }.average().toFloat(),
+      exInf.averageWithout,
+      1e-4f,
+    )
+    // An activity present in every entry has no "without" baseline and is skipped.
+    val everywhere = entries.map { e -> e.copy(activities = e.activities + book) }
+    assertTrue(
+      AdvancedStatsCalculator.calculateActivityMoodInfluence(everywhere, minOccurrences = 1)
+        .none { it.activity.id == book.id },
+    )
 
     val pairs = AdvancedStatsCalculator.calculateOftenTogether(entries, minPairCount = 2)
     assertEquals(1, pairs.size)

@@ -151,30 +151,35 @@ object AdvancedStatsCalculator {
   ): List<ActivityMoodInfluence> {
     if (entries.size < 2) return emptyList()
     val activityMap = linkedMapOf<Long, ActivityEntity>()
-    val byActivity = linkedMapOf<Long, MutableList<Float>>()
+    // Mood levels are integers, so Long sums are exact; floats are used only for the averages.
+    val withSums = linkedMapOf<Long, Long>()
+    val withCounts = hashMapOf<Long, Int>()
+    var totalSum = 0L
 
+    // Single pass: the "without" average is derived from the overall totals, so each activity no
+    // longer rescans every entry (O(N * K) instead of O(A * N * K)).
     for (entry in entries) {
-      val moodScore = entry.mood.groupId.toFloat()
-      for (act in entry.activities) {
+      val moodScore = entry.mood.groupId.toLong()
+      totalSum += moodScore
+      for (act in entry.activities.distinctBy { it.id }) {
         activityMap[act.id] = act
-        byActivity.getOrPut(act.id) { mutableListOf() }.add(moodScore)
+        withSums[act.id] = (withSums[act.id] ?: 0L) + moodScore
+        withCounts[act.id] = (withCounts[act.id] ?: 0) + 1
       }
     }
 
-    return byActivity.entries.mapNotNull { (actId, withScores) ->
-      if (withScores.size < minOccurrences) return@mapNotNull null
-      val withoutScores = entries.mapNotNull { item ->
-        if (item.activities.none { it.id == actId }) item.mood.groupId.toFloat() else null
-      }
-      if (withoutScores.isEmpty()) return@mapNotNull null
-      val avgWith = withScores.sum() / withScores.size
-      val avgWithout = withoutScores.sum() / withoutScores.size
+    return withSums.entries.mapNotNull { (actId, withSum) ->
+      val withCount = withCounts.getValue(actId)
+      val withoutCount = entries.size - withCount
+      if (withCount < minOccurrences || withoutCount == 0) return@mapNotNull null
+      val avgWith = withSum.toFloat() / withCount
+      val avgWithout = (totalSum - withSum).toFloat() / withoutCount
       ActivityMoodInfluence(
         activity = activityMap.getValue(actId),
         averageWith = avgWith,
         averageWithout = avgWithout,
         delta = avgWith - avgWithout,
-        entryCount = withScores.size,
+        entryCount = withCount,
       )
     }.sortedByDescending { abs(it.delta) }
   }
