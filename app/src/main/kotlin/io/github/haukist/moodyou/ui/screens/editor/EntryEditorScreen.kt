@@ -170,6 +170,8 @@ fun EntryEditorScreen(
   onQuickAddActivity: (Long, String, String) -> Unit,
   onSubmitSave: (sessionKey: String, request: EntrySaveRequest) -> Unit,
   onBack: () -> Unit,
+  /** Leaves the editor after a successful save; defaults to the same exit as [onBack]. */
+  onSaved: () -> Unit = onBack,
   preselectedActivityIds: Set<Long> = emptySet(),
   preselectedMoodId: Long? = null,
   requestNonce: Long = 0L,
@@ -205,6 +207,7 @@ fun EntryEditorScreen(
   val latestOnConsumeSaveState by rememberUpdatedState(onConsumeSaveState)
   val latestOnDeleteDraftMedia by rememberUpdatedState(onDeleteDraftMedia)
   val latestOnBack by rememberUpdatedState(onBack)
+  val latestOnSaved by rememberUpdatedState(onSaved)
   val initialExternalDiscardNonce = remember(sessionKey) { externalControl.discardNonce }
   var lastHandledDiscardNonce by remember(sessionKey) {
     mutableLongStateOf(initialExternalDiscardNonce)
@@ -539,7 +542,7 @@ fun EntryEditorScreen(
         hasExited = true
         voiceMemoController?.stopPlayback()
         latestOnConsumeSaveState(sessionKey)
-        latestOnBack()
+        latestOnSaved()
       }
       EditorSaveState.FAILED -> {
         latestOnConsumeSaveState(sessionKey)

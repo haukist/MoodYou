@@ -28,6 +28,13 @@ class MoodYouRouteSaverTest {
           entryId = null,
           initialDate = LocalDate.of(2026, 5, 11),
         ),
+        MoodYouRoute.Editor(
+          entryId = null,
+          initialDate = LocalDate.of(2026, 5, 12),
+          preselectedMoodId = 5L,
+          requestNonce = 3L,
+          showEntriesAfterSave = true,
+        ),
         MoodYouRoute.Search(initialActivityId = 7L),
         MoodYouRoute.Search(initialActivityId = null),
         MoodYouRoute.EditMoods,
@@ -65,6 +72,26 @@ class MoodYouRouteSaverTest {
 
       assertEquals(state, decoded)
     }
+  }
+
+  @Test
+  fun `editor saved by an older build without showEntriesAfterSave decodes as false`() {
+    val state = MoodYouBackStackState(
+      entries = listOf(
+        MoodYouBackStackEntry(id = 0L, route = MoodYouRoute.MainTabs),
+        MoodYouBackStackEntry(
+          id = 1L,
+          route = MoodYouRoute.Editor(entryId = null, initialDate = LocalDate.of(2026, 5, 12)),
+        ),
+      ),
+      nextId = 2L,
+    )
+    val legacy = encodeMoodYouBackStack(state).replace(",\"showEntriesAfterSave\":false", "")
+    assertTrue("fixture must drop the field", !legacy.contains("showEntriesAfterSave"))
+
+    val decoded = decodeMoodYouBackStack(legacy)
+
+    assertEquals(state, decoded)
   }
 
   @Test
@@ -228,6 +255,54 @@ class MoodYouRouteSaverTest {
     val resetAgain = resetMoodYouBackStack(resetToMilestones, MoodYouRoute.Milestones)
     assertNotEquals(resetToMilestones.entries.last().id, resetAgain.entries.last().id)
     assertTrue(resetAgain.nextId > resetToMilestones.nextId)
+  }
+
+  @Test
+  fun `exitAfterEditorSave resets a flagged quick entry to the root tabs and selects Entries`() {
+    var state = initialMoodYouBackStackState()
+    val rootId = state.entries.single().id
+    state = pushMoodYouRoute(state, MoodYouRoute.Search())
+    state = pushMoodYouRoute(
+      state,
+      MoodYouRoute.Editor(initialDate = LocalDate.of(2026, 11, 26), requestNonce = 1L, showEntriesAfterSave = true),
+    )
+    val editorId = state.entries.last().id
+
+    val exit = exitAfterEditorSave(state, editorEntryId = editorId)
+
+    assertTrue(exit.selectEntriesTab)
+    assertEquals(listOf(MoodYouBackStackEntry(id = rootId, route = MoodYouRoute.MainTabs)), exit.backStack.entries)
+    assertEquals(state.nextId, exit.backStack.nextId)
+  }
+
+  @Test
+  fun `exitAfterEditorSave pops an ordinary editor back to the screen underneath`() {
+    var state = initialMoodYouBackStackState()
+    state = pushMoodYouRoute(state, MoodYouRoute.Search())
+    val beforeEditor = state
+    state = pushMoodYouRoute(state, MoodYouRoute.Editor(entryId = 5L, initialDate = LocalDate.of(2026, 11, 26)))
+
+    val exit = exitAfterEditorSave(state, editorEntryId = state.entries.last().id)
+
+    assertEquals(false, exit.selectEntriesTab)
+    assertEquals(beforeEditor.entries, exit.backStack.entries)
+  }
+
+  @Test
+  fun `exitAfterEditorSave ignores a stale callback from an editor that is no longer on top`() {
+    var state = initialMoodYouBackStackState()
+    state = pushMoodYouRoute(
+      state,
+      MoodYouRoute.Editor(initialDate = LocalDate.of(2026, 11, 26), requestNonce = 1L, showEntriesAfterSave = true),
+    )
+    val staleEditorId = state.entries.last().id
+    state = popMoodYouRoute(state, expectedEntryId = staleEditorId)
+    state = pushMoodYouRoute(state, MoodYouRoute.Reports)
+
+    val exit = exitAfterEditorSave(state, editorEntryId = staleEditorId)
+
+    assertEquals(false, exit.selectEntriesTab)
+    assertEquals(state, exit.backStack)
   }
 
   @Test

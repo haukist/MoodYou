@@ -113,6 +113,12 @@ sealed interface MoodYouRoute {
     val preselectedActivityIds: Set<Long> = emptySet(),
     val preselectedMoodId: Long? = null,
     val requestNonce: Long = 0L,
+    /**
+     * Set for quick entries opened from a widget or notification: a successful save resets to the
+     * Entries tab, whatever screen was open underneath. Cancelling still returns to that screen.
+     * An external request that arrived while saving is still applied afterwards (latest wins).
+     */
+    val showEntriesAfterSave: Boolean = false,
   ) : MoodYouRoute
 
   @Serializable
@@ -247,6 +253,14 @@ fun MoodYouApp(
   val navigateBackFrom: (Long) -> Unit = { entryId ->
     updateBackStack { popMoodYouRoute(it, expectedEntryId = entryId) }
   }
+  val exitEditorAfterSave: (Long) -> Unit = { entryId ->
+    val exit = exitAfterEditorSave(backStackState, editorEntryId = entryId)
+    if (exit.selectEntriesTab) {
+      fabExpanded = false
+      currentTab = MainTab.ENTRIES
+    }
+    updateBackStack { exit.backStack }
+  }
   val applyExternalNavigation: (PendingExternalNavigation) -> Unit = { nav ->
     fabExpanded = false
     when (nav) {
@@ -260,6 +274,7 @@ fun MoodYouApp(
               preselectedMoodId = nav.preselectedMoodId,
               preselectedActivityIds = nav.preselectedActivityIds,
               requestNonce = nav.requestNonce,
+              showEntriesAfterSave = true,
             ),
           )
         }
@@ -555,6 +570,7 @@ fun MoodYouApp(
             askAfterMidnight = preferences.askAfterMidnight,
             externalControl = editorControl,
             onBack = { navigateBackFrom(entry.id) },
+            onSaved = { exitEditorAfterSave(entry.id) },
           )
         }
 

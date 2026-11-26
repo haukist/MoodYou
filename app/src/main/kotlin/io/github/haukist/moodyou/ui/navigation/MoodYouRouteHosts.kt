@@ -323,6 +323,7 @@ internal fun EditorRouteHost(
   askAfterMidnight: Boolean,
   externalControl: EditorExternalControl,
   onBack: () -> Unit,
+  onSaved: () -> Unit = onBack,
 ) {
   val activeMoods by viewModel.activeMoods.collectAsStateWithLifecycle()
   val activeGroups by viewModel.activeActivityGroups.collectAsStateWithLifecycle()
@@ -345,6 +346,7 @@ internal fun EditorRouteHost(
       onQuickAddActivity = viewModel::addActivity,
       onSubmitSave = viewModel::submitEntrySave,
       onBack = onBack,
+      onSaved = onSaved,
       preselectedActivityIds = route.preselectedActivityIds,
       preselectedMoodId = route.preselectedMoodId,
       requestNonce = route.requestNonce,

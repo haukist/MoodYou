@@ -178,6 +178,31 @@ internal fun resetMoodYouBackStack(
   return MoodYouBackStackState(entries = listOf(root, targetEntry), nextId = base.nextId + 1L)
 }
 
+internal data class EditorSaveExit(
+  val backStack: MoodYouBackStackState,
+  val selectEntriesTab: Boolean,
+)
+
+/**
+ * Where to go after the editor at [editorEntryId] saved successfully. A stale callback (that
+ * editor is no longer on top) changes nothing. A quick entry flagged with
+ * [MoodYouRoute.Editor.showEntriesAfterSave] resets to the root tabs and selects Entries; any
+ * other editor pops back to the screen underneath.
+ */
+internal fun exitAfterEditorSave(
+  state: MoodYouBackStackState,
+  editorEntryId: Long,
+): EditorSaveExit {
+  val top = state.entries.lastOrNull()
+  if (top?.id != editorEntryId) return EditorSaveExit(state, selectEntriesTab = false)
+  val route = top.route
+  return if (route is MoodYouRoute.Editor && route.showEntriesAfterSave) {
+    EditorSaveExit(resetMoodYouBackStack(state), selectEntriesTab = true)
+  } else {
+    EditorSaveExit(popMoodYouRoute(state, expectedEntryId = editorEntryId), selectEntriesTab = false)
+  }
+}
+
 /**
  * Pops the top route from [state]. When [expectedEntryId] is provided, only pops if the
  * current top entry matches [expectedEntryId], making repeated or stale back callbacks idempotent.
