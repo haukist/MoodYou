@@ -6,7 +6,7 @@ import kotlinx.coroutines.sync.withLock
 
 /** Shared setup validation policy enforced consistently in both UI and domain backup layers. */
 internal object PassphrasePolicy {
-  const val MIN_SETUP_LENGTH = 4
+  const val MIN_SETUP_LENGTH = 8
 
   fun isAcceptableForSetup(passphrase: CharSequence): Boolean =
     passphrase.length >= MIN_SETUP_LENGTH && passphrase.isNotBlank()

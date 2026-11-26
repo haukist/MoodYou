@@ -424,4 +424,12 @@ class BackupCryptoTest {
 
     assertArrayEquals(plain, BackupCrypto.decrypt(blob, pass))
   }
+
+  @Test
+  fun encrypt_v2HeaderRecordsDefaultKdfIterations() {
+    val encrypted = BackupCrypto.encrypt("iterations".toByteArray(Charsets.UTF_8), "header-iter-pass".toCharArray())
+    val iterations = ByteBuffer.wrap(encrypted, 10 + 1 + 1, 4).order(ByteOrder.BIG_ENDIAN).int
+
+    assertEquals(600_000, iterations)
+  }
 }

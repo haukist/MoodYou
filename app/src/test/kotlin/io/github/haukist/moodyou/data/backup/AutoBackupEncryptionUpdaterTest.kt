@@ -49,12 +49,12 @@ class AutoBackupEncryptionUpdaterTest {
     val emptyResult = updater.update(enabled = true, passphrase = charArrayOf())
     assertTrue("Expected failure for empty, got $emptyResult", emptyResult.exceptionOrNull() is IllegalArgumentException)
 
-    val shortChars = "abc".toCharArray()
+    val shortChars = "abcdefg".toCharArray()
     val shortResult = updater.update(enabled = true, passphrase = shortChars)
     assertTrue("Expected failure for short, got $shortResult", shortResult.exceptionOrNull() is IllegalArgumentException)
     assertArrayEquals(CharArray(shortChars.size) { '\u0000' }, shortChars)
 
-    val blank = "   \t ".toCharArray()
+    val blank = "   \t     ".toCharArray()
     val blankResult = updater.update(enabled = true, passphrase = blank)
     assertTrue("Expected failure for blank, got $blankResult", blankResult.exceptionOrNull() is IllegalArgumentException)
     assertArrayEquals(CharArray(blank.size) { '\u0000' }, blank)
@@ -102,6 +102,18 @@ class AutoBackupEncryptionUpdaterTest {
     assertTrue(result.isSuccess)
     assertEquals(listOf(true to "wrapped-blob-v1"), saved)
     assertArrayEquals(CharArray(passphrase.size) { '\u0000' }, passphrase)
+  }
+
+  @Test
+  fun enableWithExactlyMinimumLength_succeeds() = runTest {
+    val updater = AutoBackupEncryptionUpdater(
+      wrapPassphrase = { Result.success("blob") },
+      saveConfig = { _, _ -> },
+    )
+
+    val exactMin = "a".repeat(PassphrasePolicy.MIN_SETUP_LENGTH).toCharArray()
+    assertTrue(updater.update(enabled = true, passphrase = exactMin).isSuccess)
+    assertArrayEquals(CharArray(exactMin.size) { '\u0000' }, exactMin)
   }
 
   @Test

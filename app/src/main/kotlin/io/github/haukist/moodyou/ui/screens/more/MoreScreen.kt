@@ -1063,7 +1063,7 @@ private fun PassphraseDialog(
           text = if (isRestore) {
             "暗号化バックアップ (.moodyou.enc) を復号するためのパスフレーズを入力してください。"
           } else {
-            "復元時に必要なパスフレーズ（4文字以上）を入力してください。忘れると復号できません。"
+            "復元時に必要なパスフレーズ（${PassphrasePolicy.MIN_SETUP_LENGTH}文字以上）を入力してください。忘れると復号できません。"
           },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1072,6 +1072,13 @@ private fun PassphraseDialog(
           value = passphrase,
           onValueChange = { passphrase = it },
           label = { Text("パスフレーズ") },
+          supportingText = if (
+            !isRestore && passphrase.isNotEmpty() && !PassphrasePolicy.isAcceptableForSetup(passphrase)
+          ) {
+            { Text("${PassphrasePolicy.MIN_SETUP_LENGTH}文字以上で入力してください（空白のみは不可）") }
+          } else {
+            null
+          },
           visualTransformation = PasswordVisualTransformation(),
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),

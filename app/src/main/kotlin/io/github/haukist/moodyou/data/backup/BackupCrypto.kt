@@ -48,7 +48,9 @@ object BackupCrypto {
   private const val VERSION_V2: Byte = 2
   private const val KDF_PBKDF2_HMAC_SHA256: Byte = 1
   private const val PBKDF2_V1_ITERATIONS = 120_000
-  private const val PBKDF2_V2_ITERATIONS = 210_000
+  // OWASP Password Storage Cheat Sheet (PBKDF2-HMAC-SHA256). Stored in the v2 header, so older
+  // archives written with fewer iterations keep decrypting.
+  private const val PBKDF2_V2_ITERATIONS = 600_000
   private const val MIN_KDF_ITERATIONS = 100_000
   private const val MAX_KDF_ITERATIONS = 2_000_000
 
