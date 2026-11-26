@@ -456,7 +456,7 @@ private fun ScaleEditDialog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          ActivityIconCatalog.options.take(12).forEach { opt ->
+          ActivityIconCatalog.options.forEach { opt ->
             val picked = opt.key == iconKey
             Surface(
               shape = CircleShape,
