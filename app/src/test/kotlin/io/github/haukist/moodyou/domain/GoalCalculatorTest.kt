@@ -76,6 +76,8 @@ class GoalCalculatorTest {
     assertEquals(2, progress.currentStreak) // 2 consecutive previous weeks stay alive!
     assertEquals(2, progress.longestStreak)
     assertEquals("今週", progress.periodLabel)
+    // A weekly goal marks any day with the activity, even below the weekly target.
+    assertTrue(progress.recent7Days.last())
   }
 
   @Test
@@ -100,6 +102,29 @@ class GoalCalculatorTest {
     assertEquals(2, progress.currentPeriodCount)
     assertEquals(2, progress.currentStreak)
     assertEquals(GoalRank.ROOKIE, progress.rank)
+  }
+
+  @Test
+  fun dailyGoalWithHigherTarget_marksOnlyDaysThatMetTheTarget() {
+    val goal = GoalEntity(
+      id = 2L,
+      activityId = 10L,
+      title = "1日2回運動する",
+      repeatType = GoalEntity.REPEAT_DAILY,
+      targetCount = 2,
+    )
+    val today = LocalDate.of(2026, 11, 23)
+    val entries = listOf(
+      entryWithActivity(1L, "2026-11-23"),
+      entryWithActivity(2L, "2026-11-23"),
+      entryWithActivity(3L, "2026-11-22"), // only once: not met
+    )
+
+    val progress = GoalCalculator.calculateProgress(goal, runActivity, entries, today)
+
+    assertTrue(progress.recent7Days.last()) // Nov 23: 2 of 2
+    assertFalse(progress.recent7Days[5]) // Nov 22: 1 of 2
+    assertEquals(1, progress.currentStreak)
   }
 
   private fun entryWithActivity(id: Long, date: String): EntryWithDetails {

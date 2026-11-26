@@ -144,9 +144,15 @@ object GoalCalculator {
   ): GoalProgress {
     val target = goal.targetCount.coerceAtLeast(1)
     val countsByDate = matchingDates.groupingBy { it }.eachCount()
+    // For a daily goal a day is marked done only when it met the daily target (matching the
+    // streak); weekly and monthly goals mark any day with the activity.
+    val dayThreshold = when (goal.repeatType) {
+      GoalEntity.REPEAT_WEEKLY_X, GoalEntity.REPEAT_MONTHLY_X -> 1
+      else -> target
+    }
     val recent7Days = (6 downTo 0).map { offset ->
       val d = today.minusDays(offset.toLong())
-      (countsByDate[d] ?: 0) >= 1
+      (countsByDate[d] ?: 0) >= dayThreshold
     }
 
     return when (goal.repeatType) {
