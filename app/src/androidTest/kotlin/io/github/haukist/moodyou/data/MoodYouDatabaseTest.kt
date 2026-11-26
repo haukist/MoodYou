@@ -1539,4 +1539,73 @@ class MoodYouDatabaseTest {
     assertEquals(1, result.entryCount)
     assertTrue(result.exceedsLocalRestoreLimit)
   }
+
+  @Test
+  fun activityReorderMoveAndDelete_persistOrderAndCascade() = runTest {
+    repository.ensureInitialized()
+    val dao = db.activityDao()
+    val mood = repository.observeActiveMoods().first().first()
+    val groupA = repository.addActivityGroup("A")
+    val groupB = repository.addActivityGroup("B")
+    val groupC = repository.addActivityGroup("C")
+    val a1 = repository.addActivity(groupA, "a1", "star")
+    val a2 = repository.addActivity(groupA, "a2", "star")
+    val a3 = repository.addActivity(groupA, "a3", "star")
+    val b1 = repository.addActivity(groupB, "b1", "star")
+
+    val mine = setOf(groupA, groupB, groupC)
+    repository.reorderActivityGroups(listOf(groupC, groupA, groupB))
+    assertEquals(listOf(groupC, groupA, groupB), dao.getAllGroups().map { it.id }.filter { it in mine })
+
+    repository.reorderActivities(listOf(a3, a1, a2))
+    assertEquals(
+      listOf(a3, a1, a2),
+      dao.getAllActivities().filter { it.groupId == groupA }.map { it.id },
+    )
+
+    // Moved activities are appended after the target's existing ones, in the requested order;
+    // an activity already in the target group is ignored.
+    repository.moveActivitiesToGroup(listOf(a2, a3, b1), groupB)
+    val inB = dao.getAllActivities().filter { it.groupId == groupB }
+    assertEquals(listOf(b1, a2, a3), inB.map { it.id })
+    assertEquals(listOf(a1), dao.getAllActivities().filter { it.groupId == groupA }.map { it.id })
+
+    // A target group that no longer exists is a no-op rather than an FK failure.
+    repository.moveActivitiesToGroup(listOf(a1), targetGroupId = Long.MAX_VALUE)
+    assertEquals(groupA, dao.getAllActivities().first { it.id == a1 }.groupId)
+
+    // An entry using several of a group's activities counts once.
+    suspend fun saveEntryWith(vararg ids: Long) = repository.saveEntry(
+      entryId = null,
+      moodId = mood.id,
+      timestampUtc = 1_795_300_000_000L,
+      logicalDate = LocalDate.of(2026, 11, 22),
+      noteTitle = "",
+      noteText = "",
+      isFavorite = false,
+      activityIds = ids.toSet(),
+    )
+    saveEntryWith(a1)
+    saveEntryWith(b1, a2)
+    saveEntryWith(b1, a3)
+    assertEquals(1, repository.countEntriesUsingActivityGroup(groupA))
+    assertEquals(2, repository.countEntriesUsingActivityGroup(groupB))
+    assertEquals(0, repository.countEntriesUsingActivityGroup(groupC))
+    assertEquals(2, repository.countEntriesUsingActivity(b1))
+    assertEquals(1, repository.countEntriesUsingActivity(a2))
+
+    repository.addGoal(activityId = a2, title = "a2", repeatType = "DAILY", targetCount = 1)
+    repository.addGoal(activityId = a1, title = "a1", repeatType = "DAILY", targetCount = 1)
+    repository.deleteActivity(a2)
+    assertFalse(dao.getAllActivities().any { it.id == a2 })
+    assertEquals(listOf(a1), repository.observeAllGoals().first().map { it.activityId })
+
+    repository.deleteActivityGroup(groupA)
+    assertFalse(dao.getAllGroups().any { it.id == groupA })
+    assertFalse(dao.getAllActivities().any { it.id == a1 })
+    assertTrue(repository.observeAllGoals().first().isEmpty())
+    val created = setOf(a1, a2, a3, b1)
+    assertEquals(setOf(b1, a3), dao.getAllActivities().map { it.id }.filter { it in created }.toSet())
+    assertEquals(0, repository.countEntriesUsingActivityGroup(groupA))
+  }
 }

@@ -415,9 +415,16 @@ internal fun EditActivitiesRouteHost(
     onAddGroup = viewModel::addActivityGroup,
     onRenameGroup = viewModel::renameActivityGroup,
     onSetGroupArchived = viewModel::setActivityGroupArchived,
+    onReorderGroups = viewModel::reorderActivityGroups,
+    onDeleteGroup = viewModel::deleteActivityGroup,
+    countEntriesUsingGroup = viewModel::countEntriesUsingActivityGroup,
     onAddActivity = viewModel::addActivity,
     onUpdateActivity = viewModel::updateActivity,
     onSetActivityArchived = viewModel::setActivityArchived,
+    onReorderActivities = viewModel::reorderActivities,
+    onMoveActivities = viewModel::moveActivitiesToGroup,
+    onDeleteActivity = viewModel::deleteActivity,
+    countEntriesUsingActivity = viewModel::countEntriesUsingActivity,
     onBack = onBack,
   )
 }

@@ -497,6 +497,21 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { repository.setActivityGroupCollapsed(id, collapsed) }
   }
 
+  fun reorderActivityGroups(orderedGroupIds: List<Long>) {
+    viewModelScope.launch { repository.reorderActivityGroups(orderedGroupIds) }
+  }
+
+  suspend fun countEntriesUsingActivityGroup(id: Long): Int =
+    repository.countEntriesUsingActivityGroup(id)
+
+  fun deleteActivityGroup(id: Long) {
+    viewModelScope.launch {
+      repository.deleteActivityGroup(id)
+      // Goals tied to the group's activities are cascaded away; keep the goals widget in sync.
+      MoodYouWidgetUpdater.refreshAll(app)
+    }
+  }
+
   fun addActivity(groupId: Long, name: String, iconKey: String) {
     if (name.isBlank()) return
     viewModelScope.launch { repository.addActivity(groupId, name, iconKey) }
@@ -509,6 +524,23 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   fun setActivityArchived(id: Long, archived: Boolean) {
     viewModelScope.launch { repository.setActivityArchived(id, archived) }
+  }
+
+  fun reorderActivities(orderedActivityIds: List<Long>) {
+    viewModelScope.launch { repository.reorderActivities(orderedActivityIds) }
+  }
+
+  fun moveActivitiesToGroup(activityIds: List<Long>, targetGroupId: Long) {
+    viewModelScope.launch { repository.moveActivitiesToGroup(activityIds, targetGroupId) }
+  }
+
+  suspend fun countEntriesUsingActivity(id: Long): Int = repository.countEntriesUsingActivity(id)
+
+  fun deleteActivity(id: Long) {
+    viewModelScope.launch {
+      repository.deleteActivity(id)
+      MoodYouWidgetUpdater.refreshAll(app)
+    }
   }
 
   // Reminders

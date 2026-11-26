@@ -245,6 +245,22 @@ class MoodYouRepository internal constructor(
     activityDao.setGroupCollapsed(groupId, collapsed)
   }
 
+  /** Persists [orderedGroupIds] as the new group order (index becomes the sort order). */
+  suspend fun reorderActivityGroups(orderedGroupIds: List<Long>) {
+    database.withTransaction {
+      orderedGroupIds.forEachIndexed { index, id -> activityDao.setGroupSortOrder(id, index) }
+    }
+  }
+
+  /** Number of entries that would lose activity links if [groupId] were deleted. */
+  suspend fun countEntriesUsingActivityGroup(groupId: Long): Int =
+    activityDao.countEntriesUsingGroup(groupId)
+
+  /** Deletes the group together with its activities, their entry links, and their goals. */
+  suspend fun deleteActivityGroup(groupId: Long) {
+    activityDao.deleteGroupById(groupId)
+  }
+
   suspend fun addActivity(groupId: Long, name: String, iconKey: String): Long {
     val existing = activityDao.getAllActivities().filter { it.groupId == groupId }
     val nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
@@ -265,6 +281,41 @@ class MoodYouRepository internal constructor(
 
   suspend fun setActivityArchived(id: Long, archived: Boolean) {
     activityDao.setActivityArchived(id, archived)
+  }
+
+  /** Persists [orderedActivityIds] (one group's activities) as their new order. */
+  suspend fun reorderActivities(orderedActivityIds: List<Long>) {
+    database.withTransaction {
+      orderedActivityIds.forEachIndexed { index, id -> activityDao.setActivitySortOrder(id, index) }
+    }
+  }
+
+  /**
+   * Moves [activityIds] into [targetGroupId], appended after the group's current activities in the
+   * given order. Activities already in the target group are left untouched. Does nothing when the
+   * target group no longer exists (e.g. it was deleted meanwhile), instead of failing on the FK.
+   */
+  suspend fun moveActivitiesToGroup(activityIds: List<Long>, targetGroupId: Long) {
+    if (activityIds.isEmpty()) return
+    database.withTransaction {
+      if (activityDao.getAllGroups().none { it.id == targetGroupId }) return@withTransaction
+      val all = activityDao.getAllActivities()
+      var nextSort = (all.filter { it.groupId == targetGroupId }.maxOfOrNull { it.sortOrder } ?: -1) + 1
+      val byId = all.associateBy { it.id }
+      activityIds.distinct().forEach { id ->
+        val activity = byId[id] ?: return@forEach
+        if (activity.groupId == targetGroupId) return@forEach
+        activityDao.moveActivity(id, targetGroupId, nextSort++)
+      }
+    }
+  }
+
+  /** Number of entries that would lose their link if [id] were deleted. */
+  suspend fun countEntriesUsingActivity(id: Long): Int = activityDao.countEntriesUsingActivity(id)
+
+  /** Deletes the activity together with its entry links and goals. */
+  suspend fun deleteActivity(id: Long) {
+    activityDao.deleteActivityById(id)
   }
 
   // Reminder CRUD

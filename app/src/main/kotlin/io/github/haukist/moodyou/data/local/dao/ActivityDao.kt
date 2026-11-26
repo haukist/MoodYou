@@ -47,6 +47,23 @@ interface ActivityDao {
   @Query("UPDATE activity_groups SET is_collapsed = :collapsed WHERE id = :id")
   suspend fun setGroupCollapsed(id: Long, collapsed: Boolean)
 
+  @Query("UPDATE activity_groups SET sort_order = :sortOrder WHERE id = :id")
+  suspend fun setGroupSortOrder(id: Long, sortOrder: Int)
+
+  /** Number of distinct entries that use at least one activity of [groupId]. */
+  @Query(
+    """
+    SELECT COUNT(DISTINCT ea.entry_id) FROM entry_activities AS ea
+    INNER JOIN activities AS a ON a.id = ea.activity_id
+    WHERE a.group_id = :groupId
+    """
+  )
+  suspend fun countEntriesUsingGroup(groupId: Long): Int
+
+  /** Deleting a group cascades to its activities, their entry links, and their goals. */
+  @Query("DELETE FROM activity_groups WHERE id = :id")
+  suspend fun deleteGroupById(id: Long)
+
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertActivity(activity: ActivityEntity): Long
 
@@ -58,6 +75,20 @@ interface ActivityDao {
 
   @Query("UPDATE activities SET is_archived = :archived WHERE id = :id")
   suspend fun setActivityArchived(id: Long, archived: Boolean)
+
+  @Query("UPDATE activities SET sort_order = :sortOrder WHERE id = :id")
+  suspend fun setActivitySortOrder(id: Long, sortOrder: Int)
+
+  @Query("UPDATE activities SET group_id = :groupId, sort_order = :sortOrder WHERE id = :id")
+  suspend fun moveActivity(id: Long, groupId: Long, sortOrder: Int)
+
+  /** Number of entries that use [activityId]. */
+  @Query("SELECT COUNT(*) FROM entry_activities WHERE activity_id = :activityId")
+  suspend fun countEntriesUsingActivity(activityId: Long): Int
+
+  /** Deleting an activity cascades to its entry links and goals. */
+  @Query("DELETE FROM activities WHERE id = :id")
+  suspend fun deleteActivityById(id: Long)
 
   @Query("DELETE FROM activities")
   suspend fun clearActivities()
