@@ -1,5 +1,6 @@
 package io.github.haukist.moodyou.reminder
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -10,7 +11,9 @@ import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
 import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -20,25 +23,38 @@ class BootReceiver : BroadcastReceiver() {
     val appContext = context.applicationContext
     CoroutineScope(Dispatchers.IO).launch {
       try {
-        runCatching {
-          val db = MoodYouDatabase.getInstance(appContext)
-          val enabled = db.reminderDao().getEnabledReminders()
-          ReminderScheduler.rescheduleAll(appContext, enabled)
-        }.onFailure { e -> Log.e(TAG, "Failed to reschedule reminders after $action", e) }
+        withTimeout(RECEIVER_WORK_TIMEOUT_MILLIS) {
+          runCatchingNonFatal {
+            val db = MoodYouDatabase.getInstance(appContext)
+            val enabled = db.reminderDao().getEnabledReminders()
+            if (ReminderScheduler.rescheduleAll(appContext, enabled) > 0) requestReminderRetry(appContext)
+          }.onFailure { e ->
+            Log.e(TAG, "Failed to reschedule reminders after $action", e)
+            requestReminderRetry(appContext)
+          }
 
-        runCatching {
-          val prefs = UserPreferencesRepository(appContext).getCurrent()
-          MoodYouWorkScheduler.syncAutoBackupSchedule(
-            context = appContext,
-            frequency = prefs.autoBackupFrequency,
-            hasFolder = !prefs.autoBackupFolderUri.isNullOrBlank(),
-          )
-          MoodYouWorkScheduler.ensureDailyInsightsSchedule(appContext)
-        }.onFailure { e -> Log.e(TAG, "Failed to resync background work after $action", e) }
+          runCatchingNonFatal {
+            val prefs = UserPreferencesRepository(appContext).getCurrent()
+            MoodYouWorkScheduler.syncAutoBackupSchedule(
+              context = appContext,
+              frequency = prefs.autoBackupFrequency,
+              hasFolder = !prefs.autoBackupFolderUri.isNullOrBlank(),
+            )
+            MoodYouWorkScheduler.ensureDailyInsightsSchedule(appContext)
+          }.onFailure { e -> Log.e(TAG, "Failed to resync background work after $action", e) }
+        }
+      } catch (e: TimeoutCancellationException) {
+        Log.w(TAG, "Rescheduling after $action timed out; retrying reminders in the background", e)
+        requestReminderRetry(appContext)
       } finally {
         pendingResult.finish()
       }
     }
+  }
+
+  private fun requestReminderRetry(context: Context) {
+    runCatchingNonFatal { MoodYouWorkScheduler.enqueueReminderReschedule(context) }
+      .onFailure { e -> Log.e(TAG, "Failed to enqueue reminder reschedule retry", e) }
   }
 
   private companion object {
@@ -47,7 +63,13 @@ class BootReceiver : BroadcastReceiver() {
     /**
      * Boot and clock changes invalidate RTC alarms; app updates and exact-alarm permission grants
      * (Android 12+) are re-armed too so reminders survive upgrades and regain exact timing.
+     *
+     * The exact-alarm action is only broadcast when the permission is granted. Revocation kills the
+     * app without a broadcast; the periodic reminder watchdog covers that case instead.
+     * The constant is API 31+, but it is a compile-time String inlined into the set, so it is safe
+     * on older releases, which simply never send it.
      */
+    @SuppressLint("InlinedApi")
     val RESCHEDULE_ACTIONS = setOf(
       Intent.ACTION_BOOT_COMPLETED,
       Intent.ACTION_TIMEZONE_CHANGED,

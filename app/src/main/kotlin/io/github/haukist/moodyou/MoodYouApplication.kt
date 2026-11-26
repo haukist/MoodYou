@@ -92,6 +92,7 @@ class MoodYouApplication : Application() {
     }
     NotificationHelper.ensureChannel(this)
     MoodYouWorkScheduler.ensureDailyInsightsSchedule(this)
+    MoodYouWorkScheduler.ensureReminderWatchdog(this)
   }
 
   override fun onTrimMemory(level: Int) {

@@ -16,29 +16,53 @@ object ReminderScheduler {
   private const val TAG = "ReminderScheduler"
 
   /**
-   * Minimum gap applied when rescheduling from inside [ReminderReceiver]. Alarms can be delivered a
-   * few milliseconds before their nominal minute (or the wall clock can be nudged), in which case
-   * "today at HH:MM" would still look like the future and the same reminder would fire twice.
+   * Wall-clock trigger time the alarm was armed for. Lets [ReminderReceiver] identify exactly which
+   * occurrence fired, independent of when it was actually delivered or of later clock changes.
+   */
+  const val EXTRA_TRIGGER_AT_MILLIS = "io.github.haukist.moodyou.EXTRA_TRIGGER_AT_MILLIS"
+
+  /**
+   * Fallback gap used when re-arming after a delivery whose trigger time is unknown (an alarm armed
+   * by an older build without [EXTRA_TRIGGER_AT_MILLIS]). Alarms can arrive a few milliseconds early,
+   * in which case "today at HH:MM" would still look like the future and fire twice.
    */
   internal val RESCHEDULE_AFTER_FIRE_BUFFER: Duration = Duration.ofSeconds(60)
 
   fun schedule(context: Context, reminder: ReminderEntity) {
-    scheduleFrom(context, reminder, ZonedDateTime.now())
+    val lastFired = ReminderFireLog.lastFiredTriggerMillis(context, reminder.id)
+    arm(context, reminder, computeNextTriggerMillis(reminder, ZonedDateTime.now(), skipTriggerMillis = lastFired))
   }
 
-  /** Schedules the next occurrence strictly after the one that just fired. */
-  fun scheduleAfterFiring(context: Context, reminder: ReminderEntity) {
-    scheduleFrom(context, reminder, ZonedDateTime.now().plus(RESCHEDULE_AFTER_FIRE_BUFFER))
+  /** Re-arms [reminder] from inside [ReminderReceiver] after the occurrence at [firedTriggerMillis]. */
+  fun scheduleAfterFiring(context: Context, reminder: ReminderEntity, firedTriggerMillis: Long?) {
+    arm(context, reminder, nextTriggerAfterFiring(reminder, ZonedDateTime.now(), firedTriggerMillis))
   }
 
-  private fun scheduleFrom(context: Context, reminder: ReminderEntity, from: ZonedDateTime) {
-    if (!reminder.isEnabled || reminder.daysMask == 0) {
+  /**
+   * Next occurrence after the one that fired at [firedTriggerMillis], evaluated at [now].
+   *
+   * Anchoring on the fired occurrence instead of on `now + buffer` keeps delivery timing out of the
+   * decision: an early delivery or a clock moved back before delivery cannot re-arm the same
+   * occurrence, and a delivery delayed into the next day does not skip that day's occurrence.
+   */
+  internal fun nextTriggerAfterFiring(
+    reminder: ReminderEntity,
+    now: ZonedDateTime,
+    firedTriggerMillis: Long?,
+  ): Long? = if (firedTriggerMillis != null) {
+    computeNextTriggerMillis(reminder, now, skipTriggerMillis = firedTriggerMillis)
+  } else {
+    computeNextTriggerMillis(reminder, now.plus(RESCHEDULE_AFTER_FIRE_BUFFER))
+  }
+
+  private fun arm(context: Context, reminder: ReminderEntity, nextTriggerMillis: Long?) {
+    // A null trigger also covers masks without any valid weekday bit: never leave a stale alarm.
+    if (!reminder.isEnabled || nextTriggerMillis == null) {
       cancel(context, reminder.id)
       return
     }
-    val nextTriggerMillis = computeNextTriggerMillis(reminder, from) ?: return
     val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-    val pendingIntent = createPendingIntent(context, reminder.id)
+    val pendingIntent = createPendingIntent(context, reminder.id, nextTriggerMillis)
 
     val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       alarmManager.canScheduleExactAlarms()
@@ -62,20 +86,36 @@ object ReminderScheduler {
     alarmManager.cancel(createPendingIntent(context, reminderId))
   }
 
-  /** Re-registers every reminder; one failing reminder never prevents the rest from scheduling. */
-  fun rescheduleAll(context: Context, reminders: List<ReminderEntity>) {
+  /**
+   * Re-registers every reminder; one failing reminder never prevents the rest from scheduling.
+   * Returns how many reminders failed so callers can retry later.
+   */
+  fun rescheduleAll(context: Context, reminders: List<ReminderEntity>): Int {
+    var failures = 0
     for (reminder in reminders) {
-      runCatching {
+      runCatchingNonFatal {
         if (reminder.isEnabled) {
           schedule(context, reminder)
         } else {
           cancel(context, reminder.id)
         }
-      }.onFailure { e -> Log.w(TAG, "Failed to reschedule reminder ${reminder.id}", e) }
+      }.onFailure { e ->
+        failures++
+        Log.w(TAG, "Failed to reschedule reminder ${reminder.id}", e)
+      }
     }
+    return failures
   }
 
-  fun computeNextTriggerMillis(reminder: ReminderEntity, now: ZonedDateTime): Long? {
+  /**
+   * First enabled-weekday occurrence strictly after [now]. [skipTriggerMillis] names one occurrence
+   * that was already delivered and must not be returned again (it is skipped, not used as a floor).
+   */
+  fun computeNextTriggerMillis(
+    reminder: ReminderEntity,
+    now: ZonedDateTime,
+    skipTriggerMillis: Long? = null,
+  ): Long? {
     if (reminder.daysMask == 0) return null
     for (dayOffset in 0..7) {
       val candidateDate = now.toLocalDate().plusDays(dayOffset.toLong())
@@ -85,18 +125,24 @@ object ReminderScheduler {
       val candidate = candidateDate
         .atTime(reminder.hour.coerceIn(0, 23), reminder.minute.coerceIn(0, 59))
         .atZone(now.zone)
-      if (candidate.isAfter(now)) {
-        return candidate.toInstant().toEpochMilli()
-      }
+      if (!candidate.isAfter(now)) continue
+      val candidateMillis = candidate.toInstant().toEpochMilli()
+      if (candidateMillis != skipTriggerMillis) return candidateMillis
     }
     return null
   }
 
   fun dayOfWeekToBitIndex(dayOfWeek: DayOfWeek): Int = dayOfWeek.value - 1 // Mon=0 .. Sun=6
 
-  private fun createPendingIntent(context: Context, reminderId: Long): PendingIntent {
+  /** Extras do not take part in PendingIntent identity, so [cancel] matches the armed alarm. */
+  private fun createPendingIntent(
+    context: Context,
+    reminderId: Long,
+    triggerAtMillis: Long? = null,
+  ): PendingIntent {
     val intent = Intent(context, ReminderReceiver::class.java).apply {
       putExtra(EXTRA_REMINDER_ID, reminderId)
+      if (triggerAtMillis != null) putExtra(EXTRA_TRIGGER_AT_MILLIS, triggerAtMillis)
     }
     return PendingIntent.getBroadcast(
       context,
