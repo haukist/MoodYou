@@ -327,14 +327,16 @@ fun EntryEditorScreen(
     val controller = voiceMemoController ?: return@beginRecording
     if (isRecordingAudio || recordingStartJob?.isActive == true) return@beginRecording
     recordingStartJob = scope.launch {
-      try {
-        if (controller.startRecording() != null) {
-          isRecordingAudio = true
-        } else {
-          snackbarHostState.showSnackbar("録音を開始できませんでした")
-        }
+      val started = try {
+        controller.startRecording() != null
       } finally {
+        // Re-enable the record button before the (suspending) failure snackbar is shown.
         recordingStartJob = null
+      }
+      if (started) {
+        isRecordingAudio = true
+      } else {
+        snackbarHostState.showSnackbar("録音を開始できませんでした")
       }
     }
   }
@@ -616,6 +618,9 @@ fun EntryEditorScreen(
   val triggerSave: () -> Unit = save@{
     if (!canEditContent) return@save
     val moodToSave = activeMoodSelection ?: return@save
+    // A recorder still being prepared would start after the draft is submitted and leave an
+    // unreferenced memo file; cancel it (startRecording discards it) before finalizing.
+    recordingStartJob?.cancel()
     finishActiveRecording()
     val ts = LogicalDateHelper.combineToEpochMillis(logicalDate, hour, minute)
     onSubmitSave(

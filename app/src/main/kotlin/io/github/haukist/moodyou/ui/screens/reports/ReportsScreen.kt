@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.MoodBadge
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -92,6 +94,8 @@ private sealed interface ReportData {
 }
 
 private data class KeyedReport(val key: ReportKey, val data: ReportData)
+
+private const val STALE_REPORT_DIM_DELAY_MS = 150L
 
 private fun computeReport(entries: List<EntryWithDetails>, key: ReportKey): ReportData =
   when (key.period) {
@@ -138,14 +142,23 @@ fun ReportsScreen(
     ReportPeriod.YEARLY -> LocalDate.of(currentYear, 1, 1) to LocalDate.of(currentYear, 12, 31)
   }
 
-  // Full-history aggregation can take tens of milliseconds; compute it off the main thread and
-  // only render a result whose inputs match the currently selected period.
+  // Full-history aggregation can take tens of milliseconds; compute it off the main thread. While a
+  // new period is being computed, keep the previous result on screen (so the list keeps its scroll
+  // position and does not flash a spinner) and dim it only if the computation is noticeably slow.
   val reportKey = ReportKey(period, currentWeekStart, currentMonth, currentYear, startOfWeek)
   val report by produceState<KeyedReport?>(initialValue = null, allEntries, reportKey) {
     val computed = withContext(Dispatchers.Default) {
       computeReport(allEntries, reportKey)
     }
     value = KeyedReport(reportKey, computed)
+  }
+  val isReportStale = report != null && report?.key != reportKey
+  val dimStaleReport by produceState(initialValue = false, isReportStale) {
+    value = false
+    if (isReportStale) {
+      delay(STALE_REPORT_DIM_DELAY_MS)
+      value = true
+    }
   }
 
   val palette = LocalMoodPalette.current
@@ -235,11 +248,13 @@ fun ReportsScreen(
       }
 
       LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+          .fillMaxSize()
+          .alpha(if (dimStaleReport) 0.4f else 1f),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        when (val data = report?.takeIf { it.key == reportKey }?.data) {
+        when (val data = report?.data) {
           null -> {
             item(key = "report_loading") {
               Box(
