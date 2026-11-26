@@ -99,19 +99,22 @@ internal fun WidgetLockedPlaceholder(
         .background(GlanceTheme.colors.surface)
         .cornerRadius(24.dp)
         .clickable(actionStartActivity(launchIntent))
-        .padding(if (compact) 8.dp else 14.dp),
+        .padding(
+          horizontal = if (compact) 12.dp else 14.dp,
+          vertical = if (compact) 4.dp else 14.dp,
+        ),
       verticalAlignment = Alignment.CenterVertically,
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       if (compact) {
         Text(
-          text = "PINロック有効中・タップしてアプリを開く",
+          text = "PINロック中・タップして開く",
           style = TextStyle(
             color = GlanceTheme.colors.onSurfaceVariant,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
           ),
-          maxLines = 2,
+          maxLines = 1,
         )
         return@Column
       }

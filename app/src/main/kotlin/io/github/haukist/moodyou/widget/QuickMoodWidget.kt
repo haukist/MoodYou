@@ -49,12 +49,79 @@ private data class QuickMoodWidgetData(
 
 // Full layout (header + labelled faces) needs roughly this much height; below it the header is
 // dropped so the widget fits a single launcher row (4×1).
-private val FULL_LAYOUT_MIN_HEIGHT = 116.dp
+private const val FULL_LAYOUT_MIN_HEIGHT_DP = 116f
 
 // Below this height there is no room for mood names under the faces.
-private val LABELED_LAYOUT_MIN_HEIGHT = 68.dp
+private const val LABELED_LAYOUT_MIN_HEIGHT_DP = 68f
 
-private val LABEL_HEIGHT = 15.dp
+private const val OUTER_HORIZONTAL_PADDING_DP = 12f
+private const val FULL_OUTER_VERTICAL_PADDING_DP = 10f
+private const val COMPACT_OUTER_VERTICAL_PADDING_DP = 4f
+private const val FULL_ITEM_VERTICAL_PADDING_DP = 4f
+private const val COMPACT_ITEM_VERTICAL_PADDING_DP = 2f
+private const val ITEM_HORIZONTAL_GAP_DP = 4f
+private const val HEADER_TEXT_SP = 14f
+private const val HEADER_SPACER_DP = 8f
+private const val LABEL_TEXT_SP = 10f
+private const val LABEL_SPACER_DP = 2f
+private const val TEXT_LINE_HEIGHT_FACTOR = 1.5f
+private const val MIN_ICON_DP = 16f
+private const val MAX_FULL_ICON_DP = 38f
+private const val MAX_COMPACT_ICON_DP = 40f
+
+internal data class QuickMoodLayoutMetrics(
+  val showHeader: Boolean,
+  val showLabels: Boolean,
+  val outerVerticalPaddingDp: Float,
+  val itemVerticalPaddingDp: Float,
+  val iconSizeDp: Float,
+)
+
+/**
+ * Computes responsive icon and chrome metrics using both widget width and height as well as the
+ * system font scale, preventing horizontal cell clipping and vertical label overflow.
+ * Uses raw dp/sp floats so the layout calculation remains pure JVM-testable without Compose UI.
+ */
+internal fun computeQuickMoodLayoutMetrics(
+  widthDp: Float,
+  heightDp: Float,
+  moodCount: Int,
+  fontScale: Float,
+): QuickMoodLayoutMetrics {
+  val safeFontScale = if (fontScale.isFinite()) fontScale.coerceAtLeast(1f) else 1f
+  val headerReserve = HEADER_TEXT_SP * safeFontScale * TEXT_LINE_HEIGHT_FACTOR + HEADER_SPACER_DP
+  val labelReserve = LABEL_TEXT_SP * safeFontScale * TEXT_LINE_HEIGHT_FACTOR + LABEL_SPACER_DP
+  val minFullHeight = FULL_OUTER_VERTICAL_PADDING_DP * 2f +
+    FULL_ITEM_VERTICAL_PADDING_DP * 2f + headerReserve + labelReserve + MIN_ICON_DP
+  val minLabeledHeight = COMPACT_OUTER_VERTICAL_PADDING_DP * 2f +
+    COMPACT_ITEM_VERTICAL_PADDING_DP * 2f + labelReserve + MIN_ICON_DP
+
+  val showHeader = heightDp >= maxOf(FULL_LAYOUT_MIN_HEIGHT_DP, minFullHeight)
+  val showLabels = showHeader || heightDp >= maxOf(LABELED_LAYOUT_MIN_HEIGHT_DP, minLabeledHeight)
+  val outerVertical = if (showHeader) FULL_OUTER_VERTICAL_PADDING_DP else COMPACT_OUTER_VERTICAL_PADDING_DP
+  val itemVertical = if (showHeader) FULL_ITEM_VERTICAL_PADDING_DP else COMPACT_ITEM_VERTICAL_PADDING_DP
+
+  val verticalChrome = outerVertical * 2f +
+    itemVertical * 2f +
+    (if (showHeader) headerReserve else 0f) +
+    (if (showLabels) labelReserve else 0f)
+  val maxIconByHeight = heightDp - verticalChrome
+  val count = moodCount.coerceAtLeast(1)
+  val maxIconByWidth = if (widthDp > 0f) {
+    (widthDp - OUTER_HORIZONTAL_PADDING_DP * 2f) / count - ITEM_HORIZONTAL_GAP_DP
+  } else {
+    maxIconByHeight
+  }
+  val maxIcon = if (showHeader) MAX_FULL_ICON_DP else MAX_COMPACT_ICON_DP
+  val iconSize = minOf(maxIconByHeight, maxIconByWidth).coerceIn(MIN_ICON_DP, maxIcon)
+  return QuickMoodLayoutMetrics(
+    showHeader = showHeader,
+    showLabels = showLabels,
+    outerVerticalPaddingDp = outerVertical,
+    itemVerticalPaddingDp = itemVertical,
+    iconSizeDp = iconSize,
+  )
+}
 
 class QuickMoodWidget : GlanceAppWidget() {
 
@@ -107,36 +174,31 @@ private fun QuickMoodWidgetContent(
       dark = MoodYouDarkColorScheme,
     ),
   ) {
-    val height = LocalSize.current.height
-    val showHeader = height >= FULL_LAYOUT_MIN_HEIGHT
-    val showLabels = height >= LABELED_LAYOUT_MIN_HEIGHT
-    val outerVerticalPadding = if (showHeader) 10.dp else 4.dp
-    val itemVerticalPadding = if (showHeader) 4.dp else 2.dp
-    val iconSize = if (showHeader) {
-      38.dp
-    } else {
-      val labelSpace = if (showLabels) LABEL_HEIGHT else 0.dp
-      (height - outerVerticalPadding * 2 - itemVerticalPadding * 2 - labelSpace)
-        .coerceIn(24.dp, 40.dp)
-    }
+    val size = LocalSize.current
+    val metrics = computeQuickMoodLayoutMetrics(
+      widthDp = size.width.value,
+      heightDp = size.height.value,
+      moodCount = data.fiveTierMoods.size,
+      fontScale = context.resources.configuration.fontScale,
+    )
     Column(
       modifier = GlanceModifier
         .fillMaxSize()
         .background(GlanceTheme.colors.surface)
         .cornerRadius(24.dp)
-        .padding(horizontal = 12.dp, vertical = outerVerticalPadding),
+        .padding(horizontal = OUTER_HORIZONTAL_PADDING_DP.dp, vertical = metrics.outerVerticalPaddingDp.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      if (showHeader) {
+      if (metrics.showHeader) {
         Text(
           text = "今の気分は？",
           style = TextStyle(
             color = GlanceTheme.colors.onSurface,
-            fontSize = 14.sp,
+            fontSize = HEADER_TEXT_SP.sp,
             fontWeight = FontWeight.Bold,
           ),
         )
-        Spacer(GlanceModifier.height(8.dp))
+        Spacer(GlanceModifier.height(HEADER_SPACER_DP.dp))
       }
       Row(
         modifier = GlanceModifier.fillMaxWidth(),
@@ -162,21 +224,21 @@ private fun QuickMoodWidgetContent(
               .defaultWeight()
               .cornerRadius(14.dp)
               .clickable(clickAction)
-              .padding(vertical = itemVerticalPadding),
+              .padding(vertical = metrics.itemVerticalPaddingDp.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Image(
               provider = ImageProvider(bitmap),
               contentDescription = mood.name,
-              modifier = GlanceModifier.size(iconSize),
+              modifier = GlanceModifier.size(metrics.iconSizeDp.dp),
             )
-            if (showLabels) {
-              Spacer(GlanceModifier.height(2.dp))
+            if (metrics.showLabels) {
+              Spacer(GlanceModifier.height(LABEL_SPACER_DP.dp))
               Text(
                 text = mood.name,
                 style = TextStyle(
                   color = GlanceTheme.colors.onSurfaceVariant,
-                  fontSize = 10.sp,
+                  fontSize = LABEL_TEXT_SP.sp,
                 ),
                 maxLines = 1,
               )
