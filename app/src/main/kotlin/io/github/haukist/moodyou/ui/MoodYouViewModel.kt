@@ -1,7 +1,6 @@
 package io.github.haukist.moodyou.ui
 
 import android.app.Application
-import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -54,6 +53,7 @@ import io.github.haukist.moodyou.domain.AppLockLifecycleController
 import io.github.haukist.moodyou.domain.AutoLockSuppressor
 import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MemoriesSnapshot
+import io.github.haukist.moodyou.domain.OncePerEpochGate
 import io.github.haukist.moodyou.domain.PinCredentialStatus
 import io.github.haukist.moodyou.domain.PinRemovalResult
 import io.github.haukist.moodyou.domain.PinSecurityHelper
@@ -120,6 +120,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
 
   @Volatile private var lastKnownPinEnabled: Boolean? = null
   private val lockEpoch = AtomicLong(0L)
+  private val biometricAutoPromptGate = OncePerEpochGate()
   private val appLockLifecycle = AppLockLifecycleController(
     suppressor = AutoLockSuppressor(SystemClock::elapsedRealtime),
     onLockRequired = ::lockIfPinEnabled,
@@ -549,32 +550,33 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   }
 
   // Reminders
-  fun saveReminder(context: Context, reminder: ReminderEntity) {
+  // The application context is used so coroutines never keep a destroyed Activity alive.
+  fun saveReminder(reminder: ReminderEntity) {
     viewModelScope.launch {
       val id = repository.saveReminder(reminder)
       val saved = repository.getReminderById(id) ?: reminder.copy(id = id)
-      ReminderScheduler.schedule(context, saved)
+      ReminderScheduler.schedule(app, saved)
     }
   }
 
-  fun toggleReminder(context: Context, reminder: ReminderEntity, enabled: Boolean) {
+  fun toggleReminder(reminder: ReminderEntity, enabled: Boolean) {
     viewModelScope.launch {
       repository.setReminderEnabled(reminder.id, enabled)
-      ReminderScheduler.schedule(context, reminder.copy(isEnabled = enabled))
+      ReminderScheduler.schedule(app, reminder.copy(isEnabled = enabled))
     }
   }
 
-  fun deleteReminder(context: Context, reminderId: Long) {
+  fun deleteReminder(reminderId: Long) {
     viewModelScope.launch {
-      ReminderScheduler.cancel(context, reminderId)
+      ReminderScheduler.cancel(app, reminderId)
       repository.deleteReminder(reminderId)
     }
   }
 
-  fun sendTestReminderNotification(context: Context, message: String) {
+  fun sendTestReminderNotification(message: String) {
     viewModelScope.launch(Dispatchers.IO) {
       NotificationHelper.showReminderNotification(
-        context = context.applicationContext,
+        context = app,
         reminderId = NotificationHelper.TEST_REMINDER_ID,
         message = message,
       )
@@ -837,6 +839,12 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   fun setAllowScreenshots(allowed: Boolean) {
     viewModelScope.launch { prefsRepo.setAllowScreenshots(allowed) }
   }
+
+  /**
+   * True the first time it is called for the current lock (identified by [lockEpoch]); the
+   * ViewModel outlives configuration changes, so a rotation does not prompt a second time.
+   */
+  fun consumeBiometricAutoPrompt(): Boolean = biometricAutoPromptGate.tryEnter(lockEpoch.get())
 
   fun acknowledgeCorruptionRecovery() {
     viewModelScope.launch { prefsRepo.clearCorruptionRecoveryFlag() }

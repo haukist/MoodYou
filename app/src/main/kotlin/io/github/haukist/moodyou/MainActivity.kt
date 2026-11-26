@@ -7,15 +7,12 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -51,6 +48,7 @@ class MainActivity : FragmentActivity() {
   // Fail-closed until onResume() confirms the activity is actively foregrounded.
   private val isActivityPaused = MutableStateFlow(true)
   private var lastRecentsScreenshotEnabled: Boolean? = null
+  private lateinit var biometricUnlock: BiometricUnlock
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Fail-closed: secure until the user opted in AND the app is confirmed unlocked.
@@ -66,6 +64,11 @@ class MainActivity : FragmentActivity() {
         .distinctUntilChanged()
         .collect(::applyCapturePolicies)
     }
+    biometricUnlock = BiometricUnlock(
+      activity = this,
+      onSucceeded = viewModel::unlockWithBiometrics,
+      isResettingPin = { viewModel.lockState.value == AppLockState.CREDENTIALS_CORRUPTED },
+    )
     enableEdgeToEdge()
     if (savedInstanceState == null &&
       (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
@@ -96,7 +99,8 @@ class MainActivity : FragmentActivity() {
               preselectedActivityIdTrigger = null
             },
             onConsumeTargetRouteTrigger = { targetRouteTrigger = null },
-            onRequestBiometricPrompt = ::showBiometricPrompt,
+            onRequestBiometricPrompt = biometricUnlock::show,
+            isBiometricAvailable = biometricUnlock::isAvailable,
           )
         }
       }
@@ -188,30 +192,6 @@ class MainActivity : FragmentActivity() {
         setRecentsScreenshotEnabled(allowRecents)
       }
     }
-  }
-
-  private fun showBiometricPrompt() {
-    val manager = BiometricManager.from(this)
-    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-      BiometricManager.Authenticators.BIOMETRIC_WEAK
-    if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) return
-
-    val executor = ContextCompat.getMainExecutor(this)
-    val prompt = BiometricPrompt(
-      this,
-      executor,
-      object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-          viewModel.unlockWithBiometrics()
-        }
-      },
-    )
-    val info = BiometricPrompt.PromptInfo.Builder()
-      .setTitle("${getString(R.string.app_name)} ロック解除")
-      .setSubtitle("生体認証で日記を開きます")
-      .setNegativeButtonText("PINを使う")
-      .build()
-    prompt.authenticate(info)
   }
 }
 

@@ -452,7 +452,6 @@ private fun PinKeypad(
     PinKeypadBottomRow(
       keypadEnabled = keypadEnabled,
       canBackspace = canBackspace,
-      idleEnabled = idleEnabled,
       actions = actions,
     )
     PinBottomActions(
@@ -467,19 +466,14 @@ private fun PinKeypad(
 private fun PinKeypadBottomRow(
   keypadEnabled: Boolean,
   canBackspace: Boolean,
-  idleEnabled: Boolean,
   actions: PinKeypadActions,
 ) {
   Row(
     horizontalArrangement = Arrangement.spacedBy(24.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    val onBioClick = actions.onBiometricClick
-    if (onBioClick != null) {
-      BiometricKeyButton(enabled = idleEnabled, onClick = onBioClick)
-    } else {
-      Spacer(Modifier.size(72.dp))
-    }
+    // The biometric entry point is the labeled button below the keypad (PinBottomActions).
+    Spacer(Modifier.size(72.dp))
 
     PinKeyButton(
       label = "0",
@@ -488,25 +482,6 @@ private fun PinKeypadBottomRow(
     )
 
     BackspaceKeyButton(enabled = canBackspace, onClick = actions.onBackspace)
-  }
-}
-
-@Composable
-private fun BiometricKeyButton(
-  enabled: Boolean,
-  onClick: () -> Unit,
-) {
-  CircleKeyButton(
-    enabled = enabled,
-    containerColor = MaterialTheme.colorScheme.primaryContainer,
-    onClick = onClick,
-  ) {
-    Icon(
-      imageVector = Icons.Rounded.Fingerprint,
-      contentDescription = "生体認証でロック解除",
-      tint = MaterialTheme.colorScheme.onPrimaryContainer,
-      modifier = Modifier.size(30.dp),
-    )
   }
 }
 

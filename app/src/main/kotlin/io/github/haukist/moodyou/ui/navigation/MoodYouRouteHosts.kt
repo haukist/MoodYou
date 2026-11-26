@@ -6,7 +6,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.haukist.moodyou.data.local.entity.GoalEntity
 import io.github.haukist.moodyou.data.local.entity.ScaleEntity
@@ -532,14 +531,13 @@ internal fun RemindersRouteHost(
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
-  val context = LocalContext.current
   val reminders by viewModel.reminders.collectAsStateWithLifecycle()
   RemindersScreen(
     reminders = reminders,
-    onSaveReminder = { reminder -> viewModel.saveReminder(context, reminder) },
-    onToggleReminder = { reminder, enabled -> viewModel.toggleReminder(context, reminder, enabled) },
-    onDeleteReminder = { id -> viewModel.deleteReminder(context, id) },
-    onSendTestNotification = { message -> viewModel.sendTestReminderNotification(context, message) },
+    onSaveReminder = viewModel::saveReminder,
+    onToggleReminder = viewModel::toggleReminder,
+    onDeleteReminder = viewModel::deleteReminder,
+    onSendTestNotification = viewModel::sendTestReminderNotification,
     onShowMessage = onShowMessage,
     onBack = onBack,
   )

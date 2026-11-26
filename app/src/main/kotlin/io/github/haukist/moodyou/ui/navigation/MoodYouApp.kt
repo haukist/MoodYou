@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -195,6 +196,7 @@ fun MoodYouApp(
   openQuickEntryTrigger: Boolean,
   onConsumeQuickEntryTrigger: () -> Unit,
   onRequestBiometricPrompt: () -> Unit,
+  isBiometricAvailable: () -> Boolean = { true },
   preselectedMoodIdTrigger: Long? = null,
   preselectedActivityIdTrigger: Long? = null,
   quickEntryRequestNonce: Long = 0L,
@@ -344,10 +346,20 @@ fun MoodYouApp(
     }
   }
 
-  LaunchedEffect(lockState, preferences.biometricEnabled) {
-    if (lockState == AppLockState.LOCKED && preferences.biometricEnabled) {
+  val latestIsBiometricAvailable by rememberUpdatedState(isBiometricAvailable)
+  var biometricAvailable by remember { mutableStateOf(isBiometricAvailable()) }
+  val biometricUsable = preferences.biometricEnabled && biometricAvailable
+  // Availability is re-read on every start because biometrics can be enrolled or removed while the
+  // app is in the background. The automatic prompt runs once per lock (a ViewModel epoch that is
+  // bumped each time the app locks in the background): returning to a locked app prompts again,
+  // while a rotation, which recreates this composition without re-locking, does not.
+  LifecycleStartEffect(lockState, preferences.biometricEnabled) {
+    biometricAvailable = latestIsBiometricAvailable()
+    val canAutoPrompt = preferences.biometricEnabled && biometricAvailable
+    if (lockState == AppLockState.LOCKED && canAutoPrompt && viewModel.consumeBiometricAutoPrompt()) {
       latestOnRequestBiometricPrompt()
     }
+    onStopOrDispose { }
   }
 
   LaunchedEffect(lockState, preferences.recoveredFromCorruption) {
@@ -385,7 +397,7 @@ fun MoodYouApp(
     lockState = lockState,
     lockoutDeadlineFlow = viewModel.pinLockoutDeadlineElapsedMillis,
     callbacks = AppLockCallbacks(
-      onBiometricClick = if (preferences.biometricEnabled) onRequestBiometricPrompt else null,
+      onBiometricClick = if (biometricUsable) onRequestBiometricPrompt else null,
       onPinEntered = { pin -> viewModel.verifyAndUnlockPin(pin).toPinEntryOutcome() },
       onRetryInit = viewModel::retryInitialization,
       lockStatusErrorFlow = viewModel.lockStatusError,
