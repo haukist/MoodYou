@@ -472,7 +472,7 @@ object PdfExporter {
     paletteHexArgb: Map<Int, Int>,
     options: PdfExportOptions,
   ): Pair<Uri, Int> {
-    val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val exportDir = ExportCache.prepareDir(context)
     val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
     val file = File(exportDir, "moodyou_report_$stamp.pdf")
     val count = file.outputStream().use { out ->

@@ -80,7 +80,7 @@ object CsvExporter {
   }
 
   fun writeTempCsvForShare(context: Context, entries: List<EntryWithDetails>): Uri {
-    val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val exportDir = ExportCache.prepareDir(context)
     val dateTag = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
     val file = File(exportDir, "moodyou_entries_$dateTag.csv")
     file.outputStream().use { writeCsvToStream(entries, it) }

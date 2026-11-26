@@ -8,6 +8,7 @@ import android.util.Log
 import io.github.haukist.moodyou.data.backup.BackupManager
 import io.github.haukist.moodyou.data.backup.BackupStorageConfig
 import io.github.haukist.moodyou.data.backup.MediaRestoreTransaction
+import io.github.haukist.moodyou.data.export.ExportCache
 import io.github.haukist.moodyou.data.importer.DaylioImporter
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.media.MediaPathValidator
@@ -91,6 +92,7 @@ class MoodYouApplication : Application() {
         olderThanMillis = cleanupCutoffMillis,
       )
       DaylioImporter.cleanupStaleStagingDirs(cacheDir, olderThanMillis = cleanupCutoffMillis)
+      ExportCache.pruneStale(cacheDir)
     }
     NotificationHelper.ensureChannel(this)
     MoodYouWorkScheduler.ensureDailyInsightsSchedule(this)
