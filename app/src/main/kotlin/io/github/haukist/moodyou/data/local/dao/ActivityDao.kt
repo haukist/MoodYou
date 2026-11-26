@@ -4,7 +4,6 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Update
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
 import kotlinx.coroutines.flow.Flow
@@ -38,9 +37,6 @@ interface ActivityDao {
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertGroups(groups: List<ActivityGroupEntity>)
 
-  @Update
-  suspend fun updateGroup(group: ActivityGroupEntity)
-
   @Query("UPDATE activity_groups SET is_archived = :archived WHERE id = :id")
   suspend fun setGroupArchived(id: Long, archived: Boolean)
 
@@ -72,9 +68,6 @@ interface ActivityDao {
 
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertActivities(activities: List<ActivityEntity>)
-
-  @Update
-  suspend fun updateActivity(activity: ActivityEntity)
 
   @Query("UPDATE activities SET is_archived = :archived WHERE id = :id")
   suspend fun setActivityArchived(id: Long, archived: Boolean)

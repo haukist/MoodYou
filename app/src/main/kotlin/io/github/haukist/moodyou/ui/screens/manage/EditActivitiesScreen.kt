@@ -427,7 +427,7 @@ private fun ActivityGroupCard(
       ActivityReorderList(
         activities = active,
         canMove = canMoveActivities,
-        onReorder = { reordered -> onReorderActivities((reordered + archived).map { it.id }) },
+        onReorder = { reordered -> onReorderActivities(reordered.map { it.id }) },
         onEdit = onEditActivity,
         onMove = onMoveActivity,
         onToggleArchived = onToggleActivityArchived,
@@ -444,7 +444,7 @@ private fun ActivityGroupCard(
         ActivityReorderList(
           activities = archived,
           canMove = canMoveActivities,
-          onReorder = { reordered -> onReorderActivities((active + reordered).map { it.id }) },
+          onReorder = { reordered -> onReorderActivities(reordered.map { it.id }) },
           onEdit = onEditActivity,
           onMove = onMoveActivity,
           onToggleArchived = onToggleActivityArchived,

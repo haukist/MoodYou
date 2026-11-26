@@ -285,10 +285,24 @@ class MoodYouRepository internal constructor(
     activityDao.setActivityArchived(id, archived)
   }
 
-  /** Persists [orderedActivityIds] (one group's activities) as their new order. */
+  /**
+   * Persists the relative order of [orderedActivityIds] within each affected group while preserving
+   * the latest DB order of untouched items (e.g. the opposite active/archived partition).
+   */
   suspend fun reorderActivities(orderedActivityIds: List<Long>) {
+    if (orderedActivityIds.isEmpty()) return
     database.withTransaction {
-      orderedActivityIds.forEachIndexed { index, id -> activityDao.setActivitySortOrder(id, index) }
+      val subset = orderedActivityIds.toHashSet()
+      val allByGroup = activityDao.getAllActivities().groupBy { it.groupId }
+      allByGroup.values.forEach { groupItems ->
+        if (groupItems.none { it.id in subset }) return@forEach
+        persistMergedSortOrders(
+          currentIds = groupItems.map { it.id },
+          currentSortOrders = groupItems.associate { it.id to it.sortOrder },
+          reorderedSubset = orderedActivityIds,
+          writeSortOrder = activityDao::setActivitySortOrder,
+        )
+      }
     }
   }
 
@@ -380,10 +394,20 @@ class MoodYouRepository internal constructor(
     }
   }
 
-  /** Persists [orderedScaleIds] as the new scale order (index becomes the sort order). */
+  /**
+   * Persists the relative order of [orderedScaleIds] while preserving the latest DB order of
+   * untouched scales (e.g. the opposite active/archived partition).
+   */
   suspend fun reorderScales(orderedScaleIds: List<Long>) {
+    if (orderedScaleIds.isEmpty()) return
     database.withTransaction {
-      orderedScaleIds.forEachIndexed { index, id -> scaleDao.setSortOrder(id, index) }
+      val currentScales = scaleDao.getAllScales()
+      persistMergedSortOrders(
+        currentIds = currentScales.map { it.id },
+        currentSortOrders = currentScales.associate { it.id to it.sortOrder },
+        reorderedSubset = orderedScaleIds,
+        writeSortOrder = scaleDao::setSortOrder,
+      )
     }
   }
 
@@ -551,5 +575,37 @@ class MoodYouRepository internal constructor(
 
   companion object {
     private const val TAG = "MoodYouRepository"
+  }
+}
+
+/**
+ * Replaces the positions currently occupied by [reorderedSubset] inside [currentOrder] with the
+ * new relative order of [reorderedSubset], leaving untouched items at their exact slots.
+ * Unknown or duplicate IDs in [reorderedSubset] are ignored.
+ */
+internal fun mergeSubsetOrder(
+  currentOrder: List<Long>,
+  reorderedSubset: List<Long>,
+): List<Long> {
+  if (reorderedSubset.size <= 1) return currentOrder
+  val currentSet = currentOrder.toHashSet()
+  val validSubset = reorderedSubset.distinct().filter { it in currentSet }
+  if (validSubset.size <= 1) return currentOrder
+  val subsetSet = validSubset.toHashSet()
+  val remaining = ArrayDeque(validSubset)
+  return currentOrder.map { id -> if (id in subsetSet) remaining.removeFirst() else id }
+}
+
+private suspend fun persistMergedSortOrders(
+  currentIds: List<Long>,
+  currentSortOrders: Map<Long, Int>,
+  reorderedSubset: List<Long>,
+  writeSortOrder: suspend (id: Long, sortOrder: Int) -> Unit,
+) {
+  val merged = mergeSubsetOrder(currentIds, reorderedSubset)
+  merged.forEachIndexed { index, id ->
+    if (currentSortOrders[id] != index) {
+      writeSortOrder(id, index)
+    }
   }
 }

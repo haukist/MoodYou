@@ -141,7 +141,7 @@ fun EditScalesScreen(
             }
             ScaleReorderList(
               scales = active,
-              onReorder = { reordered -> onReorder((reordered + archived).map { it.id }) },
+              onReorder = { reordered -> onReorder(reordered.map { it.id }) },
               onEdit = { editingScale = it },
               onToggleArchived = { onSetArchived(it.id, !it.isArchived) },
               onDelete = { deletingScale = it },
@@ -159,7 +159,7 @@ fun EditScalesScreen(
               )
               ScaleReorderList(
                 scales = archived,
-                onReorder = { reordered -> onReorder((active + reordered).map { it.id }) },
+                onReorder = { reordered -> onReorder(reordered.map { it.id }) },
                 onEdit = { editingScale = it },
                 onToggleArchived = { onSetArchived(it.id, !it.isArchived) },
                 onDelete = { deletingScale = it },
