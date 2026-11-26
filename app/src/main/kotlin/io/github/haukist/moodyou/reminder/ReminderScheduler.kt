@@ -83,7 +83,16 @@ object ReminderScheduler {
 
   fun cancel(context: Context, reminderId: Long) {
     val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-    alarmManager.cancel(createPendingIntent(context, reminderId))
+    // FLAG_NO_CREATE: look up the existing alarm intent instead of registering a new one just to
+    // cancel it, and drop the PendingIntent itself so it does not linger in the system.
+    val existing = PendingIntent.getBroadcast(
+      context,
+      requestCode(reminderId),
+      alarmIntent(context),
+      PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+    ) ?: return
+    alarmManager.cancel(existing)
+    existing.cancel()
   }
 
   /**
@@ -135,18 +144,24 @@ object ReminderScheduler {
   fun dayOfWeekToBitIndex(dayOfWeek: DayOfWeek): Int = dayOfWeek.value - 1 // Mon=0 .. Sun=6
 
   /** Extras do not take part in PendingIntent identity, so [cancel] matches the armed alarm. */
+  // Shared by createPendingIntent and cancel: PendingIntent matching ignores extras, so the
+  // component and request code must stay identical for cancel's FLAG_NO_CREATE lookup to work.
+  private fun alarmIntent(context: Context): Intent = Intent(context, ReminderReceiver::class.java)
+
+  private fun requestCode(reminderId: Long): Int = reminderId.toInt()
+
   private fun createPendingIntent(
     context: Context,
     reminderId: Long,
     triggerAtMillis: Long? = null,
   ): PendingIntent {
-    val intent = Intent(context, ReminderReceiver::class.java).apply {
+    val intent = alarmIntent(context).apply {
       putExtra(EXTRA_REMINDER_ID, reminderId)
       if (triggerAtMillis != null) putExtra(EXTRA_TRIGGER_AT_MILLIS, triggerAtMillis)
     }
     return PendingIntent.getBroadcast(
       context,
-      reminderId.toInt(),
+      requestCode(reminderId),
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )

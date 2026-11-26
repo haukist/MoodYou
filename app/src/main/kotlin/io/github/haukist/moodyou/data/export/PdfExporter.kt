@@ -14,6 +14,7 @@ import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import androidx.core.graphics.withTranslation
 import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
@@ -49,6 +50,10 @@ object PdfExporter {
   private const val MARGIN_BOTTOM = 48f
   private const val CONTENT_WIDTH = (PAGE_WIDTH - MARGIN_X * 2).toInt()
   private const val PAGE_CONTENT_HEIGHT = PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM
+
+  /** Minimum space between an ellipsized name and the value drawn on the right of the row. */
+  private const val LABEL_GAP = 12f
+  private const val ROW_INSET = 8f
 
   /**
    * Splits laid-out text lines into page slices. The first slice is drawn in the
@@ -304,9 +309,10 @@ object PdfExporter {
 
             fillPaint.color = barColor
             c.drawCircle(MARGIN_X + 7f, cursorY + 7f, 5.5f, fillPaint)
-            c.drawText(tierNames[tier].orEmpty(), MARGIN_X + 20f, cursorY + 11f, bodyPaint)
-
             val barLeft = MARGIN_X + 115f
+            val tierName = ellipsize(tierNames[tier].orEmpty(), bodyPaint, barLeft - (MARGIN_X + 20f) - 6f)
+            c.drawText(tierName, MARGIN_X + 20f, cursorY + 11f, bodyPaint)
+
             val barMaxW = CONTENT_WIDTH - 195f
             fillPaint.color = Color.rgb(235, 240, 237)
             c.drawRoundRect(RectF(barLeft, cursorY + 3f, barLeft + barMaxW, cursorY + 11f), 4f, 4f, fillPaint)
@@ -326,10 +332,7 @@ object PdfExporter {
             drawWrappedText("よく記録したアクティビティ（上位10件）", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
             for (actCount in activityCounts.take(10)) {
               val c = ensureSpace(18f)
-              c.drawText("• ${actCount.activity.name}", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
-              val rightLabel = "${actCount.count}回"
-              val w = boldBodyPaint.measureText(rightLabel)
-              c.drawText(rightLabel, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
+              drawSummaryRow(c, cursorY, "• ${actCount.activity.name}", "${actCount.count}回", bodyPaint, boldBodyPaint)
               cursorY += 17f
             }
             cursorY += 10f
@@ -345,10 +348,8 @@ object PdfExporter {
             drawWrappedText("尺度の平均値", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
             for ((scaleName, pair) in scaleRows) {
               val c = ensureSpace(18f)
-              c.drawText("• $scaleName", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
               val avgTxt = String.format(Locale.US, "平均 %.1f / %d", pair.first, pair.second)
-              val w = boldBodyPaint.measureText(avgTxt)
-              c.drawText(avgTxt, PAGE_WIDTH - MARGIN_X - w - 8f, cursorY + 11f, boldBodyPaint)
+              drawSummaryRow(c, cursorY, "• $scaleName", avgTxt, bodyPaint, boldBodyPaint)
               cursorY += 17f
             }
             cursorY += 10f
@@ -376,9 +377,16 @@ object PdfExporter {
           fillPaint.color = tierColor
           headerCanvas.drawCircle(MARGIN_X + 8f, cursorY + 9f, 6.5f, fillPaint)
 
-          val headerLine = "$dateText $timeText  •  ${item.mood.name}" +
-            if (item.entry.isFavorite) " ★" else ""
-          headerCanvas.drawText(headerLine, MARGIN_X + 22f, cursorY + 13f, boldBodyPaint)
+          // Only the mood name part is shortened, so the favorite star always stays visible.
+          val star = if (item.entry.isFavorite) " ★" else ""
+          val headerBase = "$dateText $timeText  •  ${item.mood.name}"
+          val headerWidth = CONTENT_WIDTH - 22f - boldBodyPaint.measureText(star)
+          headerCanvas.drawText(
+            ellipsize(headerBase, boldBodyPaint, headerWidth) + star,
+            MARGIN_X + 22f,
+            cursorY + 13f,
+            boldBodyPaint,
+          )
           cursorY += 20f
 
           if (item.activities.isNotEmpty()) {
@@ -489,6 +497,28 @@ object PdfExporter {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     return uri to count
   }
+
+  /**
+   * Draws a summary row: [label] on the left, shortened with "…" so it never runs into [value],
+   * which is right-aligned.
+   */
+  private fun drawSummaryRow(
+    canvas: Canvas,
+    top: Float,
+    label: String,
+    value: String,
+    labelPaint: TextPaint,
+    valuePaint: TextPaint,
+  ) {
+    val valueWidth = valuePaint.measureText(value)
+    val labelWidth = CONTENT_WIDTH - valueWidth - ROW_INSET * 2 - LABEL_GAP
+    canvas.drawText(ellipsize(label, labelPaint, labelWidth), MARGIN_X + ROW_INSET, top + 11f, labelPaint)
+    canvas.drawText(value, PAGE_WIDTH - MARGIN_X - valueWidth - ROW_INSET, top + 11f, valuePaint)
+  }
+
+  /** Shortens single-line user text (activity, scale and mood names) to [maxWidth] with "…". */
+  private fun ellipsize(text: String, paint: TextPaint, maxWidth: Float): String =
+    TextUtils.ellipsize(text, paint, maxWidth.coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
 
   private fun decodeDownsampledBitmap(file: File, targetSizePx: Int): Bitmap? {
     if (!file.isFile) return null

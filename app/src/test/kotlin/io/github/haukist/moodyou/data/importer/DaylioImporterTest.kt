@@ -380,6 +380,19 @@ class DaylioImporterTest {
   }
 
   @Test
+  fun previewImport_decodesEscapedEntitiesOnlyOnce() {
+    val json = """
+      {"customMoods":[{"id":1,"custom_name":"最高","mood_group_id":1}],"tags":[],"assets":[],
+       "dayEntries":[{"id":1,"year":2025,"month":0,"day":5,"mood":1,"note_title":"",
+         "note":"a &amp;lt;b&amp;gt; c &amp; d &lt;e&gt;"}]}
+    """.trimIndent()
+
+    val preview = DaylioImporter.previewImport(json.toByteArray(Charsets.UTF_8), baseExisting())
+
+    assertEquals("a &lt;b&gt; c & d <e>", preview.entriesToImport.single().noteText)
+  }
+
+  @Test
   fun previewImport_fallsBackToDatetimeWhenEntryHasNoCalendarYear() {
     val zone = ZoneId.of("Asia/Tokyo")
     val datetime = java.time.ZonedDateTime.of(2023, 7, 14, 22, 30, 0, 0, zone).toInstant().toEpochMilli()

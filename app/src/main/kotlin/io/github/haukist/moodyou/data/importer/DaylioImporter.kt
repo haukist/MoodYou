@@ -1134,10 +1134,11 @@ object DaylioImporter {
       .replace(Regex("</?(i|em)>", RegexOption.IGNORE_CASE), "*")
       .replace(Regex("</?(s|del|strike)>", RegexOption.IGNORE_CASE), "~~")
       .replace(Regex("<[^>]+>"), "")
-      .replace("&amp;", "&")
       .replace("&lt;", "<")
       .replace("&gt;", ">")
       .replace("&nbsp;", " ")
+      // Last, so an escaped entity such as "&amp;lt;" stays the literal text "&lt;".
+      .replace("&amp;", "&")
       .trim()
   }
 
