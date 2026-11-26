@@ -6,30 +6,15 @@ plugins {
   alias(libs.plugins.detekt)
 }
 
-// Slow @LargeTest instrumented tests (e.g. PIN flows with full-strength PBKDF2) run only when the
-// files they cover have uncommitted changes. Force with -PrunLargeTests=true or -PrunLargeTests=false.
-val largeTestRelatedPaths = listOf(
-  "app/src/main/kotlin/io/github/haukist/moodyou/MainActivity.kt",
-  "app/src/main/kotlin/io/github/haukist/moodyou/ui/MoodYouViewModel.kt",
-  "app/src/main/kotlin/io/github/haukist/moodyou/data/preferences/UserPreferencesRepository.kt",
-  "app/src/main/kotlin/io/github/haukist/moodyou/domain/AppLock",
-  "app/src/main/kotlin/io/github/haukist/moodyou/domain/AutoLockSuppressor.kt",
-  "app/src/main/kotlin/io/github/haukist/moodyou/domain/Pin",
-  "app/src/androidTest/kotlin/io/github/haukist/moodyou/MainActivitySecurityTest.kt",
-)
-
-fun shouldRunLargeTests(): Boolean {
-  providers.gradleProperty("runLargeTests").orNull?.let { return it.toBoolean() }
-  val diff = providers.exec {
-    workingDir = rootDir
-    commandLine("git", "diff", "--name-only", "HEAD")
-    isIgnoreExitValue = true
-  }
-  // Fail open: if git is unavailable, run everything rather than silently skipping coverage.
-  if (diff.result.get().exitValue != 0) return true
-  return diff.standardOutput.asText.get().lineSequence()
-    .any { changed -> largeTestRelatedPaths.any { changed.startsWith(it) } }
-}
+// Run @LargeTest instrumented tests (e.g. PIN flows with full-strength PBKDF2) by default so
+// security coverage is never silently skipped on clean trees or CI.
+// Opt out locally with -PrunLargeTests=false (ignored when an explicit test class is targeted
+// via -Pandroid.testInstrumentationRunnerArguments.class so targeted @LargeTest runs aren't filtered out).
+val optOutLargeTests =
+  providers.gradleProperty("runLargeTests").orNull.equals("false", ignoreCase = true)
+val hasExplicitTestClass =
+  !providers.gradleProperty("android.testInstrumentationRunnerArguments.class").orNull.isNullOrBlank()
+val skipLargeTests = optOutLargeTests && !hasExplicitTestClass
 
 android {
   namespace = "io.github.haukist.moodyou"
@@ -42,7 +27,7 @@ android {
     versionCode = 3
     versionName = "0.3.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    if (!shouldRunLargeTests()) {
+    if (skipLargeTests) {
       testInstrumentationRunnerArguments["notAnnotation"] = "androidx.test.filters.LargeTest"
     }
   }

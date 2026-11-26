@@ -71,7 +71,7 @@ class MainActivitySecurityTest {
     }
   }
 
-  // ~50s on device (full-strength PBKDF2): skipped unless lock-related files changed; see app/build.gradle.kts.
+  // ~50s on device (full-strength PBKDF2): runs by default; opt out locally with -PrunLargeTests=false.
   @LargeTest
   @Test
   fun allowScreenshots_withPin_keepsFlagSecureUntilUnlocked_andRestoresItOnStop() {
