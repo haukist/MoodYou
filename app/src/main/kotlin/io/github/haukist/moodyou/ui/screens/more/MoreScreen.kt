@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
@@ -188,6 +189,7 @@ fun MoreScreen(
   onOpenReports: () -> Unit = {},
   onOpenYearInPixels: () -> Unit = {},
   onAmoledDarkChange: (Boolean) -> Unit = {},
+  onAllowScreenshotsChange: (Boolean) -> Unit = {},
   onSaveCustomPaletteHexes: (List<Long>) -> Unit = {},
   onOpenMemories: () -> Unit = {},
   onOpenMilestones: () -> Unit = {},
@@ -625,6 +627,19 @@ fun MoreScreen(
               onCheckedChange = onBiometricChange,
             )
           }
+
+          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          SettingsSwitchRow(
+            icon = Icons.Rounded.Screenshot,
+            title = "スクリーンショットを許可",
+            subtitle = if (preferences.allowScreenshots) {
+              "画面の撮影・録画と履歴のプレビュー表示を許可中"
+            } else {
+              "オフ時は画面の撮影・録画をブロックし、履歴でも内容を隠します"
+            },
+            checked = preferences.allowScreenshots,
+            onCheckedChange = onAllowScreenshotsChange,
+          )
         }
       }
 
@@ -1031,6 +1046,7 @@ private fun PassphraseDialog(
   }
   AlertDialog(
     onDismissRequest = ::closeWithReset,
+    properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
     title = {
       Text(
         when (purpose) {

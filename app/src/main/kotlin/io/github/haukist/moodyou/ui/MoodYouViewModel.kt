@@ -825,6 +825,10 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { prefsRepo.setBiometricEnabled(enabled) }
   }
 
+  fun setAllowScreenshots(allowed: Boolean) {
+    viewModelScope.launch { prefsRepo.setAllowScreenshots(allowed) }
+  }
+
   fun acknowledgeCorruptionRecovery() {
     viewModelScope.launch { prefsRepo.clearCorruptionRecoveryFlag() }
   }

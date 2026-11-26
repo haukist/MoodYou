@@ -8,6 +8,18 @@ import org.junit.Test
 class AppLockPolicyTest {
 
   @Test
+  fun allowsScreenCapture_onlyWhenOptedInAndUnlocked() {
+    AppLockState.entries.forEach { state ->
+      assertFalse("opted out, $state", AppLockPolicy.allowsScreenCapture(false, state))
+      assertEquals(
+        "opted in, $state",
+        state == AppLockState.UNLOCKED,
+        AppLockPolicy.allowsScreenCapture(true, state),
+      )
+    }
+  }
+
+  @Test
   fun resolveInitialLockState_locksWhenPinEnabled() {
     assertEquals(AppLockState.LOCKED, AppLockPolicy.resolveInitialLockState(PinCredentialStatus.ENABLED))
   }

@@ -89,6 +89,10 @@ object AppLockPolicy {
     PinCredentialStatus.UNKNOWN -> AppLockState.ERROR
   }
 
+  /** Screen capture is allowed only when opted in AND confirmed [AppLockState.UNLOCKED] (fail-closed). */
+  fun allowsScreenCapture(allowScreenshots: Boolean, lockState: AppLockState): Boolean =
+    allowScreenshots && lockState == AppLockState.UNLOCKED
+
   fun isValidPinFormat(candidate: String): Boolean =
     candidate.length == PIN_LENGTH && candidate.all { it.isDigit() }
 

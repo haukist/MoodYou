@@ -101,6 +101,8 @@ data class UserPreferences(
   val askAfterMidnight: Boolean = true,
   val pinCredentialStatus: PinCredentialStatus = PinCredentialStatus.DISABLED,
   val biometricEnabled: Boolean = false,
+  /** Device-local; defaults to `false` so FLAG_SECURE stays on unless explicitly allowed. */
+  val allowScreenshots: Boolean = false,
   val excludedMemoryMoodGroups: Set<Int> = emptySet(),
   val memoriesNotificationEnabled: Boolean = false,
   val autoBackupFolderUri: String? = null,
@@ -157,6 +159,7 @@ class UserPreferencesRepository(
     val PIN_LOCKOUT_UNTIL_UTC = longPreferencesKey("pin_lockout_until_utc")
     val PIN_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("pin_lockout_until_elapsed_ms")
     val PIN_LOCKOUT_BOOT_COUNT = intPreferencesKey("pin_lockout_boot_count")
+    val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
   }
 
   private fun mapLockoutState(devicePrefs: Preferences): PinLockoutState = PinLockoutState(
@@ -237,6 +240,7 @@ class UserPreferencesRepository(
       askAfterMidnight = prefs[Keys.ASK_AFTER_MIDNIGHT] ?: true,
       pinCredentialStatus = pinStatus,
       biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+      allowScreenshots = devicePrefs[DeviceKeys.ALLOW_SCREENSHOTS] ?: false,
       excludedMemoryMoodGroups = decodeExcludedMoodGroups(prefs[Keys.EXCLUDED_MEMORY_MOOD_GROUPS]),
       memoriesNotificationEnabled = prefs[Keys.MEMORIES_NOTIFICATION_ENABLED] ?: false,
       autoBackupFolderUri = devicePrefs[DeviceKeys.AUTO_BACKUP_FOLDER_URI],
@@ -383,6 +387,10 @@ class UserPreferencesRepository(
 
   suspend fun setBiometricEnabled(enabled: Boolean) {
     dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+  }
+
+  suspend fun setAllowScreenshots(allowed: Boolean) {
+    deviceDataStore.edit { it[DeviceKeys.ALLOW_SCREENSHOTS] = allowed }
   }
 
   suspend fun setExcludedMemoryMoodGroups(groupIds: Set<Int>) {

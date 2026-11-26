@@ -65,6 +65,8 @@ class UserPreferencesRepositoryTest {
     // Device store IOException must NOT reset main store PIN lock (no fail-open)
     assertTrue(prefs.isPinLockEnabled)
     assertNull(prefs.autoBackupFolderUri)
+    // Unreadable device store must keep screen capture blocked
+    assertFalse(prefs.allowScreenshots)
 
     val corruptBothRepo = UserPreferencesRepository(
       dataStore = FakePreferencesDataStore(readException = CorruptionException("corrupt")),
@@ -131,6 +133,22 @@ class UserPreferencesRepositoryTest {
     val afterClear = repo.getCurrent()
     assertFalse(afterClear.isPinLockEnabled)
     assertFalse(afterClear.biometricEnabled)
+  }
+
+  @Test
+  fun allowScreenshots_defaultsOffAndPersistsInDeviceStore() = runTest {
+    val main = FakePreferencesDataStore()
+    val device = FakePreferencesDataStore()
+    val repo = UserPreferencesRepository(dataStore = main, deviceDataStore = device)
+
+    assertFalse(repo.getCurrent().allowScreenshots)
+
+    repo.setAllowScreenshots(true)
+    assertTrue(repo.getCurrent().allowScreenshots)
+    assertTrue(main.data.first().asMap().isEmpty())
+
+    repo.setAllowScreenshots(false)
+    assertFalse(repo.getCurrent().allowScreenshots)
   }
 
   @Test

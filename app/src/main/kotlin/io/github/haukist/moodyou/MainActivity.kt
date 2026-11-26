@@ -17,6 +17,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import io.github.haukist.moodyou.domain.AppLockPolicy
 import io.github.haukist.moodyou.domain.AppLockState
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.MoodYouViewModel
@@ -24,6 +26,10 @@ import io.github.haukist.moodyou.ui.components.AutoLockGuard
 import io.github.haukist.moodyou.ui.components.LocalAutoLockGuard
 import io.github.haukist.moodyou.ui.navigation.MoodYouApp
 import io.github.haukist.moodyou.ui.theme.MoodYouTheme
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
   private val viewModel: MoodYouViewModel by viewModels()
@@ -41,8 +47,19 @@ class MainActivity : FragmentActivity() {
   private var targetRouteTrigger by mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Fail-closed: secure until the user opted in AND the app is confirmed unlocked.
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     super.onCreate(savedInstanceState)
+    // Not lifecycle-gated on purpose: re-securing must still apply when the lock engages in onStop.
+    lifecycleScope.launch {
+      combine(
+        viewModel.preferences.map { it.allowScreenshots },
+        viewModel.lockState,
+        AppLockPolicy::allowsScreenCapture,
+      )
+        .distinctUntilChanged()
+        .collect(::applyScreenshotPolicy)
+    }
     enableEdgeToEdge()
     if (savedInstanceState == null &&
       (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
@@ -133,6 +150,14 @@ class MainActivity : FragmentActivity() {
     super.onStop()
     // Config changes while paused intentionally clear pending arm via onResume (fail-closed).
     viewModel.onAppBackgrounded(isChangingConfigurations)
+  }
+
+  private fun applyScreenshotPolicy(allowScreenCapture: Boolean) {
+    if (allowScreenCapture) {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+      window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
   }
 
   private fun showBiometricPrompt() {

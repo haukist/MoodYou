@@ -284,6 +284,7 @@ internal fun MoreTabHost(
       pinLockoutDeadlineFlow = viewModel.pinLockoutDeadlineElapsedMillis,
     ),
     onBiometricChange = viewModel::setBiometricEnabled,
+    onAllowScreenshotsChange = viewModel::setAllowScreenshots,
     onExportBackupUri = viewModel::exportBackupToUri,
     onExportCsv = viewModel::exportCsvToUri,
     onShareCsv = viewModel::prepareCsvShareUri,
