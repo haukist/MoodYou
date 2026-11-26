@@ -7,14 +7,61 @@ import org.junit.Test
 
 class AppLockPolicyTest {
 
+  private fun captureContext(
+    allowScreenshots: Boolean = true,
+    lockState: AppLockState = AppLockState.UNLOCKED,
+    isPinLockEnabled: Boolean = false,
+    isPaused: Boolean = false,
+  ) = ScreenCaptureContext(
+    allowScreenshots = allowScreenshots,
+    lockState = lockState,
+    isPinLockEnabled = isPinLockEnabled,
+    isPaused = isPaused,
+  )
+
   @Test
   fun allowsScreenCapture_onlyWhenOptedInAndUnlocked() {
     AppLockState.entries.forEach { state ->
-      assertFalse("opted out, $state", AppLockPolicy.allowsScreenCapture(false, state))
+      assertFalse(
+        "opted out, $state",
+        AppLockPolicy.allowsScreenCapture(captureContext(allowScreenshots = false, lockState = state)),
+      )
       assertEquals(
         "opted in, $state",
         state == AppLockState.UNLOCKED,
-        AppLockPolicy.allowsScreenCapture(true, state),
+        AppLockPolicy.allowsScreenCapture(captureContext(allowScreenshots = true, lockState = state)),
+      )
+    }
+  }
+
+  @Test
+  fun allowsScreenCapture_blocksWhilePausedOnlyWhenPinEnabled() {
+    assertFalse(
+      AppLockPolicy.allowsScreenCapture(captureContext(isPinLockEnabled = true, isPaused = true)),
+    )
+    assertTrue(
+      AppLockPolicy.allowsScreenCapture(captureContext(isPinLockEnabled = true, isPaused = false)),
+    )
+    assertTrue(
+      AppLockPolicy.allowsScreenCapture(captureContext(isPinLockEnabled = false, isPaused = true)),
+    )
+  }
+
+  @Test
+  fun allowsRecentsScreenshot_blocksWheneverPinEnabledOrNotUnlocked() {
+    AppLockState.entries.forEach { state ->
+      assertFalse(
+        "pin enabled, $state",
+        AppLockPolicy.allowsRecentsScreenshot(captureContext(lockState = state, isPinLockEnabled = true)),
+      )
+      assertFalse(
+        "opted out, $state",
+        AppLockPolicy.allowsRecentsScreenshot(captureContext(allowScreenshots = false, lockState = state)),
+      )
+      assertEquals(
+        "opted in without pin, $state",
+        state == AppLockState.UNLOCKED,
+        AppLockPolicy.allowsRecentsScreenshot(captureContext(lockState = state, isPaused = true)),
       )
     }
   }

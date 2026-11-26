@@ -1,6 +1,7 @@
 package io.github.haukist.moodyou
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -18,17 +19,19 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import io.github.haukist.moodyou.data.preferences.UserPreferences
 import io.github.haukist.moodyou.domain.AppLockPolicy
 import io.github.haukist.moodyou.domain.AppLockState
+import io.github.haukist.moodyou.domain.ScreenCaptureContext
 import io.github.haukist.moodyou.reminder.NotificationHelper
 import io.github.haukist.moodyou.ui.MoodYouViewModel
 import io.github.haukist.moodyou.ui.components.AutoLockGuard
 import io.github.haukist.moodyou.ui.components.LocalAutoLockGuard
 import io.github.haukist.moodyou.ui.navigation.MoodYouApp
 import io.github.haukist.moodyou.ui.theme.MoodYouTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -45,20 +48,23 @@ class MainActivity : FragmentActivity() {
   private var preselectedActivityIdTrigger by mutableStateOf<Long?>(null)
   private var quickEntryRequestNonce by mutableLongStateOf(0L)
   private var targetRouteTrigger by mutableStateOf<String?>(null)
+  // Fail-closed until onResume() confirms the activity is actively foregrounded.
+  private val isActivityPaused = MutableStateFlow(true)
+  private var lastRecentsScreenshotEnabled: Boolean? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Fail-closed: secure until the user opted in AND the app is confirmed unlocked.
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      lastRecentsScreenshotEnabled = false
+      setRecentsScreenshotEnabled(false)
+    }
     // Not lifecycle-gated on purpose: re-securing must still apply when the lock engages in onStop.
     lifecycleScope.launch {
-      combine(
-        viewModel.preferences.map { it.allowScreenshots },
-        viewModel.lockState,
-        AppLockPolicy::allowsScreenCapture,
-      )
+      combine(viewModel.preferences, viewModel.lockState, isActivityPaused, ::buildCaptureContext)
         .distinctUntilChanged()
-        .collect(::applyScreenshotPolicy)
+        .collect(::applyCapturePolicies)
     }
     enableEdgeToEdge()
     if (savedInstanceState == null &&
@@ -134,29 +140,53 @@ class MainActivity : FragmentActivity() {
   override fun onStart() {
     super.onStart()
     viewModel.onAppForegrounded()
+    syncCapturePolicies()
   }
 
   override fun onResume() {
     super.onResume()
+    isActivityPaused.value = false
     viewModel.onAppResumed()
+    syncCapturePolicies()
   }
 
   override fun onPause() {
     super.onPause()
+    isActivityPaused.value = true
     viewModel.onAppPaused()
+    // Re-secure synchronously before onPause() returns so pre-onStop Recents snapshots stay protected.
+    syncCapturePolicies()
   }
 
   override fun onStop() {
     super.onStop()
     // Config changes while paused intentionally clear pending arm via onResume (fail-closed).
     viewModel.onAppBackgrounded(isChangingConfigurations)
+    syncCapturePolicies()
   }
 
-  private fun applyScreenshotPolicy(allowScreenCapture: Boolean) {
-    if (allowScreenCapture) {
+  private fun syncCapturePolicies() {
+    applyCapturePolicies(
+      buildCaptureContext(
+        prefs = viewModel.preferences.value,
+        lockState = viewModel.lockState.value,
+        isPaused = isActivityPaused.value,
+      ),
+    )
+  }
+
+  private fun applyCapturePolicies(context: ScreenCaptureContext) {
+    if (AppLockPolicy.allowsScreenCapture(context)) {
       window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val allowRecents = AppLockPolicy.allowsRecentsScreenshot(context)
+      if (lastRecentsScreenshotEnabled != allowRecents) {
+        lastRecentsScreenshotEnabled = allowRecents
+        setRecentsScreenshotEnabled(allowRecents)
+      }
     }
   }
 
@@ -184,3 +214,14 @@ class MainActivity : FragmentActivity() {
     prompt.authenticate(info)
   }
 }
+
+private fun buildCaptureContext(
+  prefs: UserPreferences,
+  lockState: AppLockState,
+  isPaused: Boolean,
+): ScreenCaptureContext = ScreenCaptureContext(
+  allowScreenshots = prefs.allowScreenshots,
+  lockState = lockState,
+  isPinLockEnabled = prefs.isPinLockEnabled,
+  isPaused = isPaused,
+)

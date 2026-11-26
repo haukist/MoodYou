@@ -71,6 +71,13 @@ sealed interface PinRemovalResult {
   data class VerificationFailed(val result: PinVerificationResult) : PinRemovalResult
 }
 
+data class ScreenCaptureContext(
+  val allowScreenshots: Boolean,
+  val lockState: AppLockState,
+  val isPinLockEnabled: Boolean,
+  val isPaused: Boolean,
+)
+
 /**
  * Pure state-transition, stepped lockout, and fail-closed verification rules for app PIN locking.
  */
@@ -89,9 +96,24 @@ object AppLockPolicy {
     PinCredentialStatus.UNKNOWN -> AppLockState.ERROR
   }
 
-  /** Screen capture is allowed only when opted in AND confirmed [AppLockState.UNLOCKED] (fail-closed). */
-  fun allowsScreenCapture(allowScreenshots: Boolean, lockState: AppLockState): Boolean =
-    allowScreenshots && lockState == AppLockState.UNLOCKED
+  /**
+   * Screen capture is allowed only when opted in AND confirmed [AppLockState.UNLOCKED] (fail-closed).
+   * While paused with PIN lock active, capture is re-blocked immediately so pre-`onStop` Recents
+   * task snapshots (especially on API 29-32) cannot expose unlocked diary content.
+   */
+  fun allowsScreenCapture(context: ScreenCaptureContext): Boolean =
+    isUnlockedWithOptIn(context) && !(context.isPinLockEnabled && context.isPaused)
+
+  /**
+   * Recents thumbnails are allowed only when opted in, confirmed [AppLockState.UNLOCKED], and PIN
+   * lock is disabled. Intentionally independent of `isPaused` so Recents visibility does not
+   * flicker when PIN lock is off.
+   */
+  fun allowsRecentsScreenshot(context: ScreenCaptureContext): Boolean =
+    isUnlockedWithOptIn(context) && !context.isPinLockEnabled
+
+  private fun isUnlockedWithOptIn(context: ScreenCaptureContext): Boolean =
+    context.allowScreenshots && context.lockState == AppLockState.UNLOCKED
 
   fun isValidPinFormat(candidate: String): Boolean =
     candidate.length == PIN_LENGTH && candidate.all { it.isDigit() }

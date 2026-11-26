@@ -86,6 +86,11 @@ class MainActivitySecurityTest {
 
       // Opted in but locked: capture must stay blocked behind the lock screen.
       scenario.awaitLockState(viewModel, AppLockState.LOCKED)
+      awaitCondition("allowScreenshots == true") {
+        var allowed = false
+        scenario.onActivity { allowed = viewModel.preferences.value.allowScreenshots }
+        allowed
+      }
       scenario.onActivity { activity ->
         assertTrue("Expected FLAG_SECURE while locked", activity.isWindowSecure())
       }
@@ -96,10 +101,20 @@ class MainActivitySecurityTest {
       )
       scenario.awaitWindowSecure(expected = false)
 
-      // onStop locks the app; the non-lifecycle-gated collector must re-secure the window.
+      // onPause immediately re-secures the window to guard pre-onStop Recents snapshots.
+      scenario.moveToState(Lifecycle.State.STARTED)
+      scenario.onActivity { activity ->
+        assertTrue("Expected FLAG_SECURE immediately on pause with PIN enabled", activity.isWindowSecure())
+      }
+      scenario.moveToState(Lifecycle.State.RESUMED)
+      scenario.awaitWindowSecure(expected = false)
+
+      // onStop locks the app and synchronously keeps the window secured.
       scenario.moveToState(Lifecycle.State.CREATED)
       scenario.awaitLockState(viewModel, AppLockState.LOCKED)
-      scenario.awaitWindowSecure(expected = true)
+      scenario.onActivity { activity ->
+        assertTrue("Expected FLAG_SECURE synchronously on stop", activity.isWindowSecure())
+      }
     }
   }
 
