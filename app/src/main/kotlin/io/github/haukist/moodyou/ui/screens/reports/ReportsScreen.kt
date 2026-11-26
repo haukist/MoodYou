@@ -61,6 +61,7 @@ import io.github.haukist.moodyou.domain.WeeklyReportSummary
 import io.github.haukist.moodyou.domain.YearlyReportSummary
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.MoodBadge
+import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -123,7 +124,7 @@ fun ReportsScreen(
   onBack: () -> Unit,
   onOpenPdfExport: (LocalDate, LocalDate, String) -> Unit = { _, _, _ -> },
 ) {
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val firstDayOfWeek = if (startOfWeek == WeekStartDay.MONDAY) DayOfWeek.MONDAY else DayOfWeek.SUNDAY
   var period by remember { mutableStateOf(ReportPeriod.WEEKLY) }
   var weekOffset by remember { mutableIntStateOf(0) }

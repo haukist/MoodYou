@@ -78,9 +78,9 @@ import io.github.haukist.moodyou.domain.GoalPreset
 import io.github.haukist.moodyou.domain.GoalPresets
 import io.github.haukist.moodyou.domain.GoalProgress
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
+import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
-import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -99,7 +99,7 @@ fun GoalsScreen(
   bottomContentPadding: PaddingValues,
   modifier: Modifier = Modifier,
 ) {
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val activityById = remember(activities) { activities.associateBy { it.id } }
   var showArchived by remember { mutableStateOf(false) }
   var showCreateDialog by remember { mutableStateOf(false) }

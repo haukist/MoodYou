@@ -636,13 +636,14 @@ fun MoreScreen(
       // Backup & Export section
       item {
         SettingsCard(title = "バックアップとエクスポート") {
-          val dateTag = remember { LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) }
+          // Read at click time so a screen left open past midnight still names files with today's date.
+          fun dateTag() = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
           SettingsLinkRow(
             icon = Icons.Rounded.Backup,
             title = "バックアップを作成 (ZIP)",
             subtitle = "全記録・気分・アクティビティ・設定を安全に保存",
             onClick = {
-              launchExportBackup("moodyou_backup_$dateTag.zip")
+              launchExportBackup("moodyou_backup_${dateTag()}.zip")
             },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -681,7 +682,7 @@ fun MoreScreen(
             title = "CSV ファイルを保存",
             subtitle = "表計算ソフトで開ける UTF-8 CSV 形式で保存",
             onClick = {
-              launchExportCsv("moodyou_entries_$dateTag.csv")
+              launchExportCsv("moodyou_entries_${dateTag()}.csv")
             },
           )
           HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

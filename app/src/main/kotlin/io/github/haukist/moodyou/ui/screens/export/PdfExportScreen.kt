@@ -54,6 +54,7 @@ import io.github.haukist.moodyou.data.local.entity.EntryWithDetails
 import io.github.haukist.moodyou.ui.components.buildShareChooserIntent
 import io.github.haukist.moodyou.ui.components.rememberExternalActivityStarter
 import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
+import io.github.haukist.moodyou.ui.components.rememberToday
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -83,7 +84,7 @@ fun PdfExportScreen(
   onBack: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val startExternalActivity = rememberExternalActivityStarter(
     actionLabel = "共有アプリ",
     onLaunchError = onShowMessage,

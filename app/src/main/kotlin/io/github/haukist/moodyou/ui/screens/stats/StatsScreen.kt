@@ -62,6 +62,7 @@ import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.MonthHeader
 import io.github.haukist.moodyou.ui.components.MoodCountSemiCircleGauge
 import io.github.haukist.moodyou.ui.components.MoodLineChart
+import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import io.github.haukist.moodyou.ui.theme.springPressScale
 import java.time.LocalDate
@@ -92,7 +93,7 @@ fun StatsScreen(
   onOpenAchievements: () -> Unit = {},
 ) {
   val palette = LocalMoodPalette.current
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val currentStreak = remember(allLoggedDates, today) {
     StatsCalculator.calculateCurrentStreak(allLoggedDates, today)
   }

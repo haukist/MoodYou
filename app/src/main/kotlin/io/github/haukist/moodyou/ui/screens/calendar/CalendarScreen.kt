@@ -64,6 +64,7 @@ import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.MonthHeader
 import io.github.haukist.moodyou.ui.components.MoodBadge
 import io.github.haukist.moodyou.ui.components.MoodCountSemiCircleGauge
+import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.LocalMoodPalette
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -91,7 +92,7 @@ fun CalendarScreen(
   milestones: List<MilestoneEntity> = emptyList(),
   onOpenMilestones: () -> Unit = {},
 ) {
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val nearestMilestone = remember(milestones, today) {
     MilestoneCalculator.evaluateAll(milestones, today).firstOrNull()
   }

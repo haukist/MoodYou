@@ -3,7 +3,7 @@ package io.github.haukist.moodyou.ui.components
 import android.graphics.Matrix
 import android.graphics.Path as AndroidPath
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -59,7 +60,9 @@ fun MoodBadge(
     createMoodPolygon(moodLevel).normalized()
   }
 
-  Canvas(
+  val fillColor = if (selected) baseColor else baseColor.copy(alpha = 0.35f)
+  val featureColor = if (selected) Color(0xFF14211D) else Color(0xFF14211D).copy(alpha = 0.65f)
+  Spacer(
     modifier = modifier
       .size(size)
       .graphicsLayer {
@@ -67,20 +70,19 @@ fun MoodBadge(
         scaleY = scale
         rotationZ = rotation
       }
-  ) {
-    val androidPath = AndroidPath()
-    val matrix = Matrix().apply {
-      setScale(this@Canvas.size.width, this@Canvas.size.height)
-    }
-    normalizedPolygon.toPath(androidPath)
-    androidPath.transform(matrix)
-
-    val fillColor = if (selected) baseColor else baseColor.copy(alpha = 0.35f)
-    drawPath(path = androidPath.asComposePath(), color = fillColor)
-
-    val featureColor = if (selected) Color(0xFF14211D) else Color(0xFF14211D).copy(alpha = 0.65f)
-    drawMoodFace(moodLevel = moodLevel, featureColor = featureColor)
-  }
+      // The scaled polygon path is rebuilt only when the size or the shape changes.
+      .drawWithCache {
+        val drawSize = this.size
+        val androidPath = AndroidPath()
+        normalizedPolygon.toPath(androidPath)
+        androidPath.transform(Matrix().apply { setScale(drawSize.width, drawSize.height) })
+        val polygonPath = androidPath.asComposePath()
+        onDrawBehind {
+          drawPath(path = polygonPath, color = fillColor)
+          drawMoodFace(moodLevel = moodLevel, featureColor = featureColor)
+        }
+      },
+  )
 }
 
 internal fun createMoodPolygon(level: Int): RoundedPolygon = when (level) {

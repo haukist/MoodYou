@@ -80,6 +80,7 @@ import io.github.haukist.moodyou.domain.MilestoneStatus
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
 import io.github.haukist.moodyou.ui.components.LocalPhotoImage
 import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
+import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
 import kotlinx.coroutines.launch
@@ -98,7 +99,7 @@ fun MilestonesScreen(
   onShowMessage: (String) -> Unit = {},
   onBack: () -> Unit,
 ) {
-  val today = remember { LocalDate.now() }
+  val today = rememberToday()
   val statuses = remember(milestones, today) {
     MilestoneCalculator.evaluateAll(milestones, today)
   }
