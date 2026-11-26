@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -26,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +71,8 @@ fun EntriesScreen(
 ) {
   var pendingDelete by remember { mutableStateOf<EntryWithDetails?>(null) }
   var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+  // Hoisted above the empty/non-empty branch so the position survives the list briefly emptying.
+  val listState = rememberLazyListState()
 
   Column(modifier = modifier.fillMaxSize()) {
     MonthHeader(
@@ -132,7 +137,13 @@ fun EntriesScreen(
       }
     } else {
       val groupedDays = remember(entries) { groupEntriesByLogicalDate(entries) }
+      val showOnThisDayBanner = memoriesSnapshot.onThisDayItems.isNotEmpty()
+      KeepTopVisibleOnPrepend(
+        state = listState,
+        leadingKey = if (showOnThisDayBanner) ON_THIS_DAY_BANNER_KEY else groupedDays.firstOrNull()?.logicalDate,
+      )
       LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
           start = 16.dp,
@@ -142,8 +153,8 @@ fun EntriesScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        if (memoriesSnapshot.onThisDayItems.isNotEmpty()) {
-          item(key = "on_this_day_banner") {
+        if (showOnThisDayBanner) {
+          item(key = ON_THIS_DAY_BANNER_KEY) {
             OnThisDayBanner(
               count = memoriesSnapshot.onThisDayItems.size,
               leadLabel = memoriesSnapshot.onThisDayItems.first().label,
@@ -199,6 +210,33 @@ fun EntriesScreen(
       relativePath = path,
       onDismiss = { previewPhotoPath = null },
     )
+  }
+}
+
+private const val ON_THIS_DAY_BANNER_KEY = "on_this_day_banner"
+
+private class LeadingKeyHolder(var key: Any?)
+
+/**
+ * Keeps a list that was resting at the very top showing whatever item becomes the new first one.
+ *
+ * Keyed lazy lists anchor their scroll position to the previously first visible key, so an item
+ * prepended above it (e.g. today's first entry arriving after a stale emission when returning
+ * from the editor) would land just above the viewport. The check runs in [SideEffect], after the
+ * new items are composed but before the list re-measures and re-anchors, so the "was at top"
+ * reading still reflects the pre-change position; [LazyListState.requestScrollToItem] then wins
+ * over the key-based anchoring in that same measure pass, without an extra frame.
+ */
+@Composable
+private fun KeepTopVisibleOnPrepend(state: LazyListState, leadingKey: Any?) {
+  val previous = remember(state) { LeadingKeyHolder(leadingKey) }
+  SideEffect {
+    if (previous.key != leadingKey) {
+      previous.key = leadingKey
+      if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) {
+        state.requestScrollToItem(0)
+      }
+    }
   }
 }
 
