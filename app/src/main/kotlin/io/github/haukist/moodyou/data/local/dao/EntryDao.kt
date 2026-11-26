@@ -49,6 +49,18 @@ interface EntryDao {
   @Query("SELECT * FROM entries ORDER BY logical_date DESC, timestamp_utc DESC")
   suspend fun getAllEntriesWithDetailsOnce(): List<EntryWithDetails>
 
+  /** Logical dates of the entries tagged with [activityId], one row per entry. */
+  @Query(
+    "SELECT e.logical_date FROM entries e INNER JOIN entry_activities ea ON ea.entry_id = e.id " +
+      "WHERE ea.activity_id = :activityId",
+  )
+  suspend fun getLogicalDatesForActivity(activityId: Long): List<String>
+
+  /** Entries of any year whose logical date falls on one of [monthDays] (`MM-dd`). */
+  @Transaction
+  @Query("SELECT * FROM entries WHERE substr(logical_date, 6, 5) IN (:monthDays) ORDER BY timestamp_utc DESC")
+  suspend fun getEntriesOnMonthDays(monthDays: List<String>): List<EntryWithDetails>
+
   @Query("SELECT * FROM entry_activities")
   suspend fun getAllCrossRefs(): List<EntryActivityCrossRef>
 

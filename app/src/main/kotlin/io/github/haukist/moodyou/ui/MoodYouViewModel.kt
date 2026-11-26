@@ -737,7 +737,11 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun setStartOfWeek(day: WeekStartDay) {
-    viewModelScope.launch { prefsRepo.setStartOfWeek(day) }
+    viewModelScope.launch {
+      prefsRepo.setStartOfWeek(day)
+      // Weekly goal progress on the Goals widget depends on the start of the week.
+      MoodYouWidgetUpdater.refreshAll(app)
+    }
   }
 
   fun setAskAfterMidnight(enabled: Boolean) {

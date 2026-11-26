@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.worker
 
 import android.content.Context
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -50,6 +51,12 @@ object MoodYouWorkScheduler {
       AutoBackupFrequency.OFF -> return
     }
     val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(intervalHours, TimeUnit.HOURS)
+      .setConstraints(
+        Constraints.Builder()
+          .setRequiresBatteryNotLow(true)
+          .setRequiresStorageNotLow(true)
+          .build(),
+      )
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
       .build()
     wm.enqueueUniquePeriodicWork(

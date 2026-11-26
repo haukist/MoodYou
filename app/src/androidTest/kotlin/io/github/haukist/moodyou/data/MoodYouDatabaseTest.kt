@@ -1358,6 +1358,43 @@ class MoodYouDatabaseTest {
   }
 
   @Test
+  fun narrowWidgetQueries_returnActivityDatesAndOnThisDayEntries() = runTest {
+    repository.ensureInitialized()
+    val moodId = checkNotNull(db.moodDao().getAllMoods().firstOrNull()).id
+    val (tagged, other) = db.activityDao().getAllActivities().take(2).map { it.id }
+    suspend fun save(date: LocalDate, activities: Set<Long>) = repository.saveEntry(
+      entryId = null,
+      moodId = moodId,
+      timestampUtc = 1_790_000_000_000L,
+      logicalDate = date,
+      noteTitle = date.toString(),
+      noteText = "",
+      isFavorite = false,
+      activityIds = activities,
+    )
+    save(LocalDate.of(2024, 2, 29), setOf(tagged, other))
+    save(LocalDate.of(2025, 2, 28), setOf(tagged))
+    save(LocalDate.of(2025, 2, 28), setOf(tagged))
+    save(LocalDate.of(2025, 2, 28), setOf(other))
+    save(LocalDate.of(2025, 3, 1), emptySet())
+
+    // One date per tagged entry, so two entries on the same day count twice toward a goal.
+    assertEquals(
+      listOf(LocalDate.of(2024, 2, 29), LocalDate.of(2025, 2, 28), LocalDate.of(2025, 2, 28)),
+      repository.getLoggedDatesForActivity(tagged).sorted(),
+    )
+    // Feb 28 of a common year also surfaces Feb 29 entries; other days do not.
+    assertEquals(
+      listOf("2024-02-29", "2025-02-28", "2025-02-28", "2025-02-28"),
+      repository.getEntriesOnThisDay(LocalDate.of(2026, 2, 28)).map { it.entry.logicalDate }.sorted(),
+    )
+    assertEquals(
+      listOf("2025-02-28", "2025-02-28", "2025-02-28"),
+      repository.getEntriesOnThisDay(LocalDate.of(2028, 2, 28)).map { it.entry.logicalDate },
+    )
+  }
+
+  @Test
   fun observeEntriesForMonth_includesFirstAndLastDayOnly() = runTest {
     repository.ensureInitialized()
     val moodId = checkNotNull(db.moodDao().getAllMoods().firstOrNull()).id

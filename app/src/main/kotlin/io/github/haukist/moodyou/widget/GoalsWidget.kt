@@ -63,14 +63,16 @@ class GoalsWidget : GlanceAppWidget() {
     DefaultSeedData.ensureSeeded(app.database)
     val startOfWeek = app.preferencesRepository.getCurrent().startOfWeek
     val activitiesById = app.repository.observeAllActivities().first().associateBy { it.id }
-    val goals = app.repository.observeActiveGoals().first()
-    val entries = app.repository.observeAllEntries().first()
+    val goals = app.repository.observeActiveGoals().first().take(3)
     val today = LocalDate.now()
-    return goals.take(3).map { goal ->
-      GoalCalculator.calculateProgress(
+    // Only the dates of each shown goal's activity are needed, not every entry with all details.
+    val datesByActivityId = goals.map { it.activityId }.distinct()
+      .associateWith { app.repository.getLoggedDatesForActivity(it) }
+    return goals.map { goal ->
+      GoalCalculator.calculateProgressFromDates(
         goal = goal,
         activity = activitiesById[goal.activityId],
-        entries = entries,
+        matchingDates = datesByActivityId.getValue(goal.activityId),
         today = today,
         startOfWeek = startOfWeek,
       )

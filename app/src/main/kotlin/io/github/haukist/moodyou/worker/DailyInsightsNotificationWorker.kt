@@ -10,7 +10,7 @@ import io.github.haukist.moodyou.domain.MemoriesCalculator
 import io.github.haukist.moodyou.domain.MilestoneCalculator
 import io.github.haukist.moodyou.domain.MilestoneReminderKind
 import io.github.haukist.moodyou.reminder.NotificationHelper
-import kotlinx.coroutines.flow.first
+import io.github.haukist.moodyou.widget.MoodYouWidgetUpdater
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -34,6 +34,9 @@ class DailyInsightsNotificationWorker(
 
   override suspend fun doWork(): Result {
     val app = applicationContext as MoodYouApplication
+    // Widgets show date-dependent state (today's goals, streak, countdowns) but otherwise only
+    // refresh on data changes; this periodic run keeps them current after midnight.
+    MoodYouWidgetUpdater.refreshAll(app)
     val prefs = app.preferencesRepository.getCurrent()
     val now = LocalDateTime.now()
     val today = now.toLocalDate()
@@ -69,16 +72,15 @@ class DailyInsightsNotificationWorker(
     }
 
     if (prefs.memoriesNotificationEnabled) {
-      val entries = app.repository.observeAllEntries().first()
-      val snapshot = MemoriesCalculator.compute(
-        allEntries = entries,
+      val onThisDay = MemoriesCalculator.onThisDay(
+        entries = app.repository.getEntriesOnThisDay(today),
         excludedMoodGroups = prefs.excludedMemoryMoodGroups,
         today = today,
       )
-      if (snapshot.onThisDayItems.isNotEmpty()) {
+      if (onThisDay.isNotEmpty()) {
         NotificationHelper.showMemoriesNotification(
           context = applicationContext,
-          count = snapshot.onThisDayItems.size,
+          count = onThisDay.size,
         )
       }
     }

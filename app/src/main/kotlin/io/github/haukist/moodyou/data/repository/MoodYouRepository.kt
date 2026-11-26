@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 internal fun interface MediaReferenceLookup {
   /** Returns the subset of [paths] that are still referenced by any persisted DB row. */
@@ -117,6 +118,24 @@ class MoodYouRepository internal constructor(
 
   suspend fun getEntryWithDetails(entryId: Long): EntryWithDetails? =
     entryDao.getEntryWithDetails(entryId)
+
+  /** Logical dates of the entries tagged with [activityId], without loading entry details. */
+  suspend fun getLoggedDatesForActivity(activityId: Long): List<LocalDate> =
+    entryDao.getLogicalDatesForActivity(activityId).mapNotNull {
+      runCatching { LogicalDateHelper.parseDate(it) }.getOrNull()
+    }
+
+  /**
+   * Entries from any year on [today]'s month and day (plus Feb 29 on Feb 28 of a common year), the
+   * only candidates for "on this day" memories.
+   */
+  suspend fun getEntriesOnThisDay(today: LocalDate): List<EntryWithDetails> {
+    val monthDays = buildList {
+      add(String.format(Locale.ROOT, "%02d-%02d", today.monthValue, today.dayOfMonth))
+      if (today.monthValue == 2 && today.dayOfMonth == 28 && !today.isLeapYear) add("02-29")
+    }
+    return entryDao.getEntriesOnMonthDays(monthDays)
+  }
 
   suspend fun saveEntry(
     entryId: Long?,

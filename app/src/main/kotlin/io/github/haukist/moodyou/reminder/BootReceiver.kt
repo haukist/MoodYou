@@ -8,6 +8,7 @@ import android.content.Intent
 import android.util.Log
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.preferences.UserPreferencesRepository
+import io.github.haukist.moodyou.widget.MoodYouWidgetUpdater
 import io.github.haukist.moodyou.worker.MoodYouWorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,9 @@ class BootReceiver : BroadcastReceiver() {
             )
             MoodYouWorkScheduler.ensureDailyInsightsSchedule(appContext)
           }.onFailure { e -> Log.e(TAG, "Failed to resync background work after $action", e) }
+
+          // Clock, time zone and app updates can change "today" for date-dependent widgets.
+          MoodYouWidgetUpdater.refreshAll(appContext)
         }
       } catch (e: TimeoutCancellationException) {
         Log.w(TAG, "Rescheduling after $action timed out; retrying reminders in the background", e)

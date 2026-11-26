@@ -121,7 +121,6 @@ object GoalCalculator {
     today: LocalDate = LocalDate.now(),
     startOfWeek: WeekStartDay = WeekStartDay.SUNDAY,
   ): GoalProgress {
-    val target = goal.targetCount.coerceAtLeast(1)
     val matchingDates = entries.mapNotNull { item ->
       if (item.activities.any { it.id == goal.activityId }) {
         runCatching { LogicalDateHelper.parseDate(item.entry.logicalDate) }.getOrNull()
@@ -129,7 +128,21 @@ object GoalCalculator {
         null
       }
     }
+    return calculateProgressFromDates(goal, activity, matchingDates, today, startOfWeek)
+  }
 
+  /**
+   * Same as [calculateProgress] for callers that already have the logical date of every entry
+   * tagged with the goal's activity (one element per entry), e.g. from a narrow DB query.
+   */
+  fun calculateProgressFromDates(
+    goal: GoalEntity,
+    activity: ActivityEntity?,
+    matchingDates: List<LocalDate>,
+    today: LocalDate = LocalDate.now(),
+    startOfWeek: WeekStartDay = WeekStartDay.SUNDAY,
+  ): GoalProgress {
+    val target = goal.targetCount.coerceAtLeast(1)
     val countsByDate = matchingDates.groupingBy { it }.eachCount()
     val recent7Days = (6 downTo 0).map { offset ->
       val d = today.minusDays(offset.toLong())
