@@ -1,0 +1,199 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:BackupManager.kt:BackupManager.Companion$parent != null &amp;&amp; !parent.exists() &amp;&amp; !parent.mkdirs() &amp;&amp; !parent.isDirectory</ID>
+    <ID>ComplexCondition:EntriesScreen.kt:oldKey != null &amp;&amp; oldKey != leadingKey &amp;&amp; state.firstVisibleItemIndex == 0 &amp;&amp; state.firstVisibleItemScrollOffset == 0</ID>
+    <ID>ComplexCondition:MediaRestoreTransaction.kt:MediaRestoreTransaction$parent != null &amp;&amp; !parent.exists() &amp;&amp; !parent.mkdirs() &amp;&amp; !parent.isDirectory</ID>
+    <ID>ComplexCondition:MemoriesCalculator.kt:MemoriesCalculator$pastDate.month == Month.FEBRUARY &amp;&amp; pastDate.dayOfMonth == 29 &amp;&amp; targetDate.month == Month.FEBRUARY &amp;&amp; targetDate.dayOfMonth == 28 &amp;&amp; !targetDate.isLeapYear</ID>
+    <ID>ComplexCondition:MoodYouApp.kt:pendingExternalNav != null &amp;&amp; !isExecutingExternalDiscard &amp;&amp; currentRoute is MoodYouRoute.Editor &amp;&amp; activeEditorStatus == EditorDraftStatus.DIRTY</ID>
+    <ID>ComplexCondition:VoiceMemoController.kt:VoiceMemoController$discard || path == null || file == null || !file.exists()</ID>
+    <ID>ComposableParamOrder:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun SearchScreen</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioBackupJson$val tag_groups: List&lt;RawDaylioTagGroup&gt; = emptyList()</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioEntry$val note_title: String = ""</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioMood$val custom_name: String = ""</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioMood$val mood_group_id: Int = 3</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioMood$val predefined_name_id: Int = 0</ID>
+    <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioTag$val id_tag_group: Long = 0</ID>
+    <ID>CyclomaticComplexMethod:CalendarScreen.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class) @Composable fun CalendarScreen</ID>
+    <ID>CyclomaticComplexMethod:DaylioImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun DaylioImportScreen</ID>
+    <ID>CyclomaticComplexMethod:DaylioImporter.kt:DaylioImporter$private fun parseCsv: List&lt;ParsedDaylioEntry&gt;</ID>
+    <ID>CyclomaticComplexMethod:DaylioImporter.kt:DaylioImporter$private fun parseDaylioJsonPayload: List&lt;ParsedDaylioEntry&gt;</ID>
+    <ID>CyclomaticComplexMethod:EntryCard.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class) @Composable fun EntryCard</ID>
+    <ID>CyclomaticComplexMethod:EntryEditorScreen.kt:@OptIn( ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class, ) @Composable fun EntryEditorScreen</ID>
+    <ID>CyclomaticComplexMethod:ExpressiveCharts.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class) @Composable fun MoodLineChart</ID>
+    <ID>CyclomaticComplexMethod:GoalsScreen.kt:@OptIn(ExperimentalLayoutApi::class) @Composable private fun CreateGoalDialog</ID>
+    <ID>CyclomaticComplexMethod:MarkdownFormatter.kt:MarkdownFormatter$private fun AnnotatedString.Builder.appendInlineMarkdown</ID>
+    <ID>CyclomaticComplexMethod:MediaStorageHelper.kt:MediaStorageHelper$suspend fun importPhotoFromUri: ImportedPhoto?</ID>
+    <ID>CyclomaticComplexMethod:MoodYouApp.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class) @Composable fun MoodYouApp</ID>
+    <ID>CyclomaticComplexMethod:MoreScreen.kt:@OptIn(ExperimentalLayoutApi::class) @Composable fun MoreScreen</ID>
+    <ID>CyclomaticComplexMethod:PdfExportScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) @Composable fun PdfExportScreen</ID>
+    <ID>CyclomaticComplexMethod:PdfExporter.kt:PdfExporter$private fun renderReport</ID>
+    <ID>CyclomaticComplexMethod:ReorderableColumn.kt:@Composable fun &lt;T&gt; ReorderableColumn</ID>
+    <ID>CyclomaticComplexMethod:ReportsScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun ReportsScreen</ID>
+    <ID>CyclomaticComplexMethod:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun SearchScreen</ID>
+    <ID>CyclomaticComplexMethod:StatsScreen.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class) @Composable fun StatsScreen</ID>
+    <ID>CyclomaticComplexMethod:YearInPixelsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun YearInPixelsScreen</ID>
+    <ID>LambdaParameterInRestartableEffect:EditActivitiesScreen.kt:countEntriesUsingActivity: suspend (Long) -&gt; Int</ID>
+    <ID>LambdaParameterInRestartableEffect:EditActivitiesScreen.kt:countEntriesUsingGroup: suspend (Long) -&gt; Int</ID>
+    <ID>LambdaParameterInRestartableEffect:EditScalesScreen.kt:countEntriesUsingScale: suspend (Long) -&gt; Int</ID>
+    <ID>LambdaParameterInRestartableEffect:EntryEditorScreen.kt:loadExisting: suspend (Long) -&gt; EntryWithDetails?</ID>
+    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onConsumeQuickEntryTrigger: () -&gt; Unit</ID>
+    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onConsumeTargetRouteTrigger: () -&gt; Unit = {}</ID>
+    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onRequestBiometricPrompt: () -&gt; Unit</ID>
+    <ID>LambdaParameterInRestartableEffect:WidgetLockedPlaceholder.kt:loadData: suspend () -&gt; T</ID>
+    <ID>LargeClass:DaylioImporter.kt:DaylioImporter</ID>
+    <ID>LargeClass:MoodYouViewModel.kt:MoodYouViewModel : AndroidViewModel</ID>
+    <ID>LongMethod:AchievementsCalculator.kt:AchievementsCalculator$fun compute: AchievementsSummary</ID>
+    <ID>LongMethod:BackupManager.kt:BackupManager$suspend fun createBackupPayload: MoodYouBackupV1</ID>
+    <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseCsv: List&lt;ParsedDaylioEntry&gt;</ID>
+    <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseDaylioJsonPayload: List&lt;ParsedDaylioEntry&gt;</ID>
+    <ID>LongMethod:DefaultSeedData.kt:DefaultSeedData$fun defaultWritingTemplates: List&lt;WritingTemplateEntity&gt;</ID>
+    <ID>LongMethod:MoodBadge.kt:private fun DrawScope.drawMoodFace</ID>
+    <ID>LongMethod:MoodYouDatabase.kt:MoodYouDatabase.Companion.&lt;no name provided&gt;$override fun migrate</ID>
+    <ID>LongMethod:NotificationHelper.kt:NotificationHelper$suspend fun showReminderNotification</ID>
+    <ID>LongMethod:PdfExporter.kt:PdfExporter$private fun renderReport</ID>
+    <ID>LongMethod:WidgetBitmapRenderer.kt:WidgetBitmapRenderer$fun renderMoodFaceBitmap: Bitmap</ID>
+    <ID>LoopWithTooManyJumpStatements:DaylioImporter.kt:DaylioImporter$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ReminderScheduler.kt:ReminderScheduler$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ReorderableColumn.kt:while</ID>
+    <ID>MatchingDeclarationName:Color.kt:MoodPaletteColors</ID>
+    <ID>MatchingDeclarationName:EntryGrouping.kt:DayEntryGroup</ID>
+    <ID>MatchingDeclarationName:MoodYouRouteHosts.kt:HostCallbacks</ID>
+    <ID>MatchingDeclarationName:Motion.kt:MoodYouMotion</ID>
+    <ID>MatchingDeclarationName:ReorderableColumn.kt:ReorderableItemScope</ID>
+    <ID>MaxLineLength:AdvancedStatsCalculator.kt:AdvancedStatsCalculator$.</ID>
+    <ID>MaxLineLength:BackupCrypto.kt:BackupCrypto$"旧形式(v1)暗号化バックアップが端末の復元可能サイズ上限 (${BoundedArchiveIo.formatLimitBytes(maxPlainBytes)}) を超えています。元端末で最新形式に再エクスポートしてください。"</ID>
+    <ID>MaxLineLength:DaylioImportScreen.kt:Text("プレビュー結果: ${p.format.displayName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)</ID>
+    <ID>MaxLineLength:DaylioImportScreen.kt:Text("注意: $warn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)</ID>
+    <ID>MaxLineLength:DaylioImportScreen.kt:Text("重複スキップ: ${p.duplicateSkippedCount}件", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)</ID>
+    <ID>MaxLineLength:DaylioImportScreen.kt:text = "新規作成されるアクティビティ (${p.newActivityNames.size}件): ${p.newActivityNames.take(8).joinToString(", ")}"</ID>
+    <ID>MaxLineLength:DaylioImportScreen.kt:text = "記録 +${res.importedEntries}件 / 重複スキップ ${res.skippedDuplicates}件 / 新規気分 +${res.createdMoods} / 新規活動 +${res.createdActivities} / 写真 +${res.importedPhotos}$missingText"</ID>
+    <ID>MaxLineLength:DaylioImporter.kt:DaylioImporter$return "${item.entry.logicalDate}|$time|${item.mood.groupId}|${item.entry.noteTitle.trim()}|${item.entry.noteText.trim()}"</ID>
+    <ID>MaxLineLength:EntryEditorDraftState.kt:return "${params.stackEntryId}_${params.entryId ?: "new"}_${params.initialDate.toEpochDay()}_${moodKey}_${activitiesKey}_${params.requestNonce}"</ID>
+    <ID>MaxLineLength:EntryEditorScreen.kt:color = if (isSelected) cColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerLowest</ID>
+    <ID>MaxLineLength:EntryEditorScreen.kt:val</ID>
+    <ID>MaxLineLength:GoalsScreen.kt:Text("追加済み", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)</ID>
+    <ID>MaxLineLength:GoalsScreen.kt:Text(preset.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)</ID>
+    <ID>MaxLineLength:GoalsScreen.kt:onAddGoalNewActivity: (activityName: String, iconKey: String, goalTitle: String, repeatType: String, targetCount: Int) -&gt; Unit</ID>
+    <ID>MaxLineLength:GoalsScreen.kt:onCreateWithNewActivity: (activityName: String, iconKey: String, goalTitle: String, repeatType: String, targetCount: Int) -&gt; Unit</ID>
+    <ID>MaxLineLength:MoreScreen.kt:bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)</ID>
+    <ID>MaxLineLength:PdfExportScreen.kt:val</ID>
+    <ID>MaxLineLength:PdfExporter.kt:PdfExporter$drawWrappedText("音声メモ: ${item.voiceMemos.size}件 ($durations)", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)</ID>
+    <ID>MaxLineLength:PdfExporter.kt:PdfExporter$val rangeText = "${options.periodLabel} (${options.startDate.format(dateHeaderFmt)} 〜 ${options.endDate.format(dateHeaderFmt)})"</ID>
+    <ID>ModifierComposed:Motion.kt:fun Modifier.springPressScale: Modifier</ID>
+    <ID>ModifierMissing:AchievementsScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun AchievementsScreen</ID>
+    <ID>ModifierMissing:DaylioImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun DaylioImportScreen</ID>
+    <ID>ModifierMissing:EditActivitiesScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun EditActivitiesScreen</ID>
+    <ID>ModifierMissing:EditMoodsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun EditMoodsScreen</ID>
+    <ID>ModifierMissing:EditScalesScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun EditScalesScreen</ID>
+    <ID>ModifierMissing:EntryEditorScreen.kt:@OptIn( ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class, ) @Composable fun EntryEditorScreen</ID>
+    <ID>ModifierMissing:MemoriesScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) @Composable fun MemoriesScreen</ID>
+    <ID>ModifierMissing:MilestonesScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun MilestonesScreen</ID>
+    <ID>ModifierMissing:MoodYouApp.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class) @Composable fun MoodYouApp</ID>
+    <ID>ModifierMissing:PdfExportScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) @Composable fun PdfExportScreen</ID>
+    <ID>ModifierMissing:PhotoGalleryScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun PhotoGalleryScreen</ID>
+    <ID>ModifierMissing:PinLockScreen.kt:@Composable fun PinLockScreen</ID>
+    <ID>ModifierMissing:RemindersScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun RemindersScreen</ID>
+    <ID>ModifierMissing:ReportsScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun ReportsScreen</ID>
+    <ID>ModifierMissing:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun SearchScreen</ID>
+    <ID>ModifierMissing:WidgetsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun WidgetsScreen</ID>
+    <ID>ModifierMissing:WritingTemplatesScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun WritingTemplatesScreen</ID>
+    <ID>ModifierMissing:YearInPixelsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun YearInPixelsScreen</ID>
+    <ID>MutableStateAutoboxing:EntryEditorScreen.kt:mutableStateOf(preselectedActivityIds)</ID>
+    <ID>NestedBlockDepth:PdfExporter.kt:PdfExporter$private fun renderReport</ID>
+    <ID>ParameterNaming:EditActivitiesScreen.kt:onSetActivityArchived: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditActivitiesScreen.kt:onSetGroupArchived: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditActivitiesScreen.kt:onToggleActivityArchived: (ActivityEntity) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditActivitiesScreen.kt:onToggleArchived: (ActivityEntity) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditActivitiesScreen.kt:onToggleGroupArchived: () -&gt; Unit</ID>
+    <ID>ParameterNaming:EditMoodsScreen.kt:onSetArchived: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditScalesScreen.kt:onSetArchived: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:EditScalesScreen.kt:onToggleArchived: (ScaleEntity) -&gt; Unit</ID>
+    <ID>ParameterNaming:EntryEditorScreen.kt:/** Leaves the editor after a successful save; defaults to the same exit as [onBack]. */ onSaved: () -&gt; Unit = onBack</ID>
+    <ID>ParameterNaming:EntryEditorScreen.kt:onToggleGroupCollapsed: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:GoalsScreen.kt:onSetGoalArchived: (Long, Boolean) -&gt; Unit</ID>
+    <ID>ParameterNaming:MoodYouRouteHosts.kt:onSaved: () -&gt; Unit = onBack</ID>
+    <ID>ParameterNaming:PinLockScreen.kt:onPinEntered: suspend (String) -&gt; PinEntryOutcome</ID>
+    <ID>ReturnCount:MediaPathValidator.kt:MediaPathValidator$private fun resolveConfinedOrNull: File?</ID>
+    <ID>SwallowedException:ReceiverWorkTest.kt:ReceiverWorkTest$e: TimeoutCancellationException</ID>
+    <ID>SwallowedException:SafBackupManager.kt:SafBackupManager$e: SecurityException</ID>
+    <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$internal fun decryptToFile</ID>
+    <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$private fun decryptSingleSegment: Int</ID>
+    <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$private fun decryptV2Segments</ID>
+    <ID>ThrowsCount:BackupManager.kt:BackupManager.Companion$@OptIn(ExperimentalSerializationApi::class) private fun decodeZipPayload: MoodYouBackupV1</ID>
+    <ID>ThrowsCount:BackupManager.kt:BackupManager.Companion$internal fun validateExportBounds</ID>
+    <ID>ThrowsCount:BoundedArchiveIo.kt:BoundedArchiveIo$fun copyBounded: Long</ID>
+    <ID>ThrowsCount:BoundedArchiveIo.kt:BoundedInputStream$override fun read: Int</ID>
+    <ID>ThrowsCount:DaylioImporter.kt:DaylioImportPreview$internal fun beginImportOrThrow</ID>
+    <ID>ThrowsCount:MoreScreen.kt:@OptIn(ExperimentalLayoutApi::class) @Composable fun MoreScreen</ID>
+    <ID>ThrowsCount:SafBackupManager.kt:SafBackupManager$private suspend fun writeViaTempAndRename: CreatedSafBackup</ID>
+    <ID>TooGenericExceptionCaught:AutoBackupEncryptionUpdater.kt:AutoBackupEncryptionUpdater$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:BackupCrypto.kt:BackupCrypto$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:BackupManager.kt:BackupManager.Companion$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:BoundedArchiveIo.kt:BoundedArchiveIo$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:DaylioImportScreen.kt:err: Exception</ID>
+    <ID>TooGenericExceptionCaught:DaylioImporter.kt:DaylioImporter$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:EntryEditorScreen.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ExternalFlowLauncher.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:KeystorePassphraseVault.kt:KeystorePassphraseVault$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaRestoreTransaction.kt:MediaRestoreTransaction$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:MediaStorageHelper.kt:MediaStorageHelper$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MoodYouViewModel.kt:MoodYouViewModel$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MoodYouViewModel.kt:MoodYouViewModel$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:MoreScreen.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MoreScreen.kt:err: Exception</ID>
+    <ID>TooGenericExceptionCaught:OrphanMediaCleaner.kt:OrphanMediaCleaner$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:PdfExportScreen.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:PdfExportScreen.kt:err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PdfExporter.kt:PdfExporter$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:PinAuthenticator.kt:PinAuthenticator$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ReceiverWork.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ReminderReceiver.kt:ReminderReceiver$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ReminderRescheduleWorker.kt:ReminderRescheduleWorker$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SafBackupManager.kt:SafBackupManager$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SafBackupManager.kt:SafBackupManager$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:UserPreferencesRepository.kt:UserPreferencesRepository$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:VoiceMemoController.kt:VoiceMemoController$e: Exception</ID>
+    <ID>TooManyFunctions:ActivityDao.kt:ActivityDao</ID>
+    <ID>TooManyFunctions:AdvancedStatsCalculator.kt:AdvancedStatsCalculator</ID>
+    <ID>TooManyFunctions:AppLockPolicy.kt:AppLockPolicy</ID>
+    <ID>TooManyFunctions:BackupCrypto.kt:BackupCrypto</ID>
+    <ID>TooManyFunctions:BackupManager.kt:BackupManager</ID>
+    <ID>TooManyFunctions:BackupManager.kt:BackupManager$Companion</ID>
+    <ID>TooManyFunctions:BoundedArchiveIo.kt:BoundedArchiveIo</ID>
+    <ID>TooManyFunctions:DaylioImporter.kt:DaylioImporter</ID>
+    <ID>TooManyFunctions:DefaultSeedData.kt:DefaultSeedData</ID>
+    <ID>TooManyFunctions:EntryDao.kt:EntryDao</ID>
+    <ID>TooManyFunctions:MediaRestoreTransaction.kt:MediaRestoreTransaction</ID>
+    <ID>TooManyFunctions:MoodDao.kt:MoodDao</ID>
+    <ID>TooManyFunctions:MoodYouRepository.kt:MoodYouRepository</ID>
+    <ID>TooManyFunctions:MoodYouRouteHosts.kt:io.github.haukist.moodyou.ui.navigation.MoodYouRouteHosts.kt</ID>
+    <ID>TooManyFunctions:MoodYouViewModel.kt:MoodYouViewModel : AndroidViewModel</ID>
+    <ID>TooManyFunctions:PinAuthenticator.kt:PinAuthenticator</ID>
+    <ID>TooManyFunctions:PinLockScreen.kt:io.github.haukist.moodyou.ui.components.PinLockScreen.kt</ID>
+    <ID>TooManyFunctions:SafBackupManager.kt:SafBackupManager</ID>
+    <ID>TooManyFunctions:ScaleDao.kt:ScaleDao</ID>
+    <ID>TooManyFunctions:UserPreferencesRepository.kt:UserPreferencesRepository : PinAuthStore</ID>
+    <ID>UnusedParameter:Color.kt:MoodPaletteColors$level: Int</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:AchievementsRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:CalendarTabHost( viewModel = viewModel, startOfWeek = preferences.startOfWeek, bottomContentPadding = innerPadding, onNavigate = navigateTo, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:EditActivitiesRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:EditMoodsRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:EditScalesRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:EditorRouteHost( viewModel = viewModel, route = route, stackEntryId = entry.id, askAfterMidnight = preferences.askAfterMidnight, externalControl = editorControl, onBack = { navigateBackFrom(entry.id) }, onSaved = { exitEditorAfterSave(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:EntriesTabHost( viewModel = viewModel, bottomContentPadding = innerPadding, onNavigate = navigateTo, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:GoalsTabHost( viewModel = viewModel, startOfWeek = preferences.startOfWeek, bottomContentPadding = innerPadding, onQuickLogGoal = { goal -&gt; scope.launch { runCatching { viewModel.quickLogGoalToday(goal) } .onSuccess { showSnackbarMessage("「${goal.title}」を達成記録しました") } .onFailure { showSnackbarMessage("記録に失敗しました") } } }, callbacks = hostCallbacks, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:MemoriesRouteHost( viewModel = viewModel, excludedMoodGroups = preferences.excludedMemoryMoodGroups, memoriesNotificationEnabled = preferences.memoriesNotificationEnabled, onNavigate = navigateTo, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:MilestonesRouteHost( viewModel = viewModel, onShowMessage = showSnackbarMessage, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:MoreTabHost( viewModel = viewModel, preferences = preferences, bottomContentPadding = innerPadding, callbacks = hostCallbacks, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:PdfExportRouteHost( viewModel = viewModel, route = route, onShowMessage = showSnackbarMessage, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:PhotoGalleryRouteHost( viewModel = viewModel, onNavigate = navigateTo, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:RemindersRouteHost( viewModel = viewModel, onShowMessage = showSnackbarMessage, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:ReportsRouteHost( viewModel = viewModel, startOfWeek = preferences.startOfWeek, onNavigate = navigateTo, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:SearchRouteHost( viewModel = viewModel, route = route, onNavigate = navigateTo, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:StatsTabHost( viewModel = viewModel, startOfWeek = preferences.startOfWeek, bottomContentPadding = innerPadding, onNavigate = navigateTo, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:WritingTemplatesRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
+    <ID>ViewModelForwarding:MoodYouApp.kt:YearInPixelsRouteHost( viewModel = viewModel, onNavigate = navigateTo, onBack = { navigateBackFrom(entry.id) }, )</ID>
+  </CurrentIssues>
+</SmellBaseline>

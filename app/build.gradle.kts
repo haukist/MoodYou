@@ -3,6 +3,7 @@ plugins {
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.ksp)
+  alias(libs.plugins.detekt)
 }
 
 // Slow @LargeTest instrumented tests (e.g. PIN flows with full-strength PBKDF2) run only when the
@@ -88,6 +89,14 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+detekt {
+  buildUponDefaultConfig.set(true)
+  parallel.set(true)
+  config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+  baseline.set(file("detekt-baseline.xml"))
+  basePath.set(rootProject.projectDir)
+}
+
 class RoomSchemaDirArg(
   @get:org.gradle.api.tasks.InputDirectory
   @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
@@ -140,6 +149,7 @@ dependencies {
 
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
+  detektPlugins(libs.compose.rules.detekt)
 
   // Instrumented tests
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
