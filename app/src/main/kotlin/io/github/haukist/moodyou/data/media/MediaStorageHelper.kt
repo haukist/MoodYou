@@ -177,21 +177,26 @@ object MediaStorageHelper {
    * a plain stream. Skia's GIF codec fails to produce pixels for some GIFs when fed a non-seekable
    * stream ("codec->getAndroidPixels() failed"), while the same files decode fine from a descriptor.
    */
+  @Suppress("TooGenericExceptionCaught")
   private fun decodeFromUri(
     resolver: ContentResolver,
     uri: Uri,
     options: BitmapFactory.Options,
   ): Bitmap? {
-    val fromDescriptor = runCatching {
+    // Catch Exception (not Throwable) so provider RuntimeExceptions/IOExceptions fall back to
+    // openInputStream(), while JVM Errors such as OutOfMemoryError are never retried.
+    try {
       resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-        BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor, null, options)
+        val bitmap = BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor, null, options)
+        val boundsRead = options.inJustDecodeBounds && options.outWidth > 0 && options.outHeight > 0
+        if (bitmap != null || boundsRead) return bitmap
       }
-    }.onFailure { Log.w(TAG, "File-descriptor decode unavailable; falling back to stream", it) }
-    if (fromDescriptor.isSuccess) {
-      val bitmap = fromDescriptor.getOrNull()
-      val boundsRead = options.inJustDecodeBounds && options.outWidth > 0 && options.outHeight > 0
-      if (bitmap != null || boundsRead) return bitmap
+    } catch (e: Exception) {
+      Log.w(TAG, "File-descriptor decode unavailable; falling back to stream", e)
     }
+    options.outWidth = 0
+    options.outHeight = 0
+    options.outMimeType = null
     return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
   }
 

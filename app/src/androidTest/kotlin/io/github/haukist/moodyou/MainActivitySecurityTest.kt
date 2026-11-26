@@ -33,6 +33,7 @@ class MainActivitySecurityTest {
   @Test
   fun mainActivity_enforcesFlagSecureAcrossRecreation() {
     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.awaitUnlocked()
       scenario.onActivity { activity ->
         assertTrue(
           "Expected FLAG_SECURE on MainActivity window",
@@ -40,6 +41,7 @@ class MainActivitySecurityTest {
         )
       }
       scenario.recreate()
+      scenario.awaitUnlocked()
       scenario.onActivity { activity ->
         assertTrue(
           "Expected FLAG_SECURE on recreated MainActivity window",
@@ -138,6 +140,10 @@ class MainActivitySecurityTest {
       onActivity { secure = it.isWindowSecure() }
       secure == expected
     }
+  }
+
+  private fun ActivityScenario<MainActivity>.awaitUnlocked() {
+    awaitLockState(viewModel(), AppLockState.UNLOCKED)
   }
 
   private fun ActivityScenario<MainActivity>.awaitLockState(
