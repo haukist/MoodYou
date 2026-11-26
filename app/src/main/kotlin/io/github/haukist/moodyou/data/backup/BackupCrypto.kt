@@ -228,11 +228,11 @@ object BackupCrypto {
         VERSION_V1 -> decryptV1File(encryptedFile, destinationFile, passphrase, bounds)
         else -> throw IllegalArgumentException("未対応の暗号化形式バージョンです: $version")
       }
+    } catch (e: AEADBadTagException) {
+      destinationFile.delete()
+      throw InvalidPassphraseException("パスフレーズが正しくないか、ファイルが破損しています。", e)
     } catch (t: Throwable) {
       destinationFile.delete()
-      if (t is AEADBadTagException) {
-        throw InvalidPassphraseException("パスフレーズが正しくないか、ファイルが破損しています。", t)
-      }
       throw t
     }
   }

@@ -46,7 +46,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.export.PdfExportOptions
@@ -83,7 +82,6 @@ fun PdfExportScreen(
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
-  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val today = remember { LocalDate.now() }
   val startExternalActivity = rememberExternalActivityStarter(

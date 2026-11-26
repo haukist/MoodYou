@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,8 @@ fun EditActivitiesScreen(
   countEntriesUsingActivity: suspend (Long) -> Int,
   onBack: () -> Unit,
 ) {
+  val latestCountEntriesUsingGroup by rememberUpdatedState(countEntriesUsingGroup)
+  val latestCountEntriesUsingActivity by rememberUpdatedState(countEntriesUsingActivity)
   var showAddGroupDialog by remember { mutableStateOf(false) }
   var renamingGroup by remember { mutableStateOf<ActivityGroupEntity?>(null) }
   var addActivityForGroup by remember { mutableStateOf<ActivityGroupEntity?>(null) }
@@ -275,7 +278,7 @@ fun EditActivitiesScreen(
     val count = activities.count { it.groupId == group.id }
     // null while the count is still loading.
     val entryCount by produceState<Int?>(initialValue = null, group.id) {
-      value = countEntriesUsingGroup(group.id)
+      value = latestCountEntriesUsingGroup(group.id)
     }
     ConfirmDeleteDialog(
       title = "グループを削除しますか？",
@@ -302,7 +305,7 @@ fun EditActivitiesScreen(
 
   deletingActivity?.let { activity ->
     val entryCount by produceState<Int?>(initialValue = null, activity.id) {
-      value = countEntriesUsingActivity(activity.id)
+      value = latestCountEntriesUsingActivity(activity.id)
     }
     ConfirmDeleteDialog(
       title = "アクティビティを削除しますか？",

@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
@@ -68,9 +69,10 @@ internal fun <T> WidgetPinGate(
     return
   }
 
+  val latestLoadData by rememberUpdatedState(loadData)
   val data by produceState(initialValue = initialData, locked) {
     if (value == null) {
-      value = loadData()
+      value = latestLoadData()
     }
   }
   val loaded = data ?: return

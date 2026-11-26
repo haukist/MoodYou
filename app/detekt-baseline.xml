@@ -8,7 +8,6 @@
     <ID>ComplexCondition:MemoriesCalculator.kt:MemoriesCalculator$pastDate.month == Month.FEBRUARY &amp;&amp; pastDate.dayOfMonth == 29 &amp;&amp; targetDate.month == Month.FEBRUARY &amp;&amp; targetDate.dayOfMonth == 28 &amp;&amp; !targetDate.isLeapYear</ID>
     <ID>ComplexCondition:MoodYouApp.kt:pendingExternalNav != null &amp;&amp; !isExecutingExternalDiscard &amp;&amp; currentRoute is MoodYouRoute.Editor &amp;&amp; activeEditorStatus == EditorDraftStatus.DIRTY</ID>
     <ID>ComplexCondition:VoiceMemoController.kt:VoiceMemoController$discard || path == null || file == null || !file.exists()</ID>
-    <ID>ComposableParamOrder:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun SearchScreen</ID>
     <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioBackupJson$val tag_groups: List&lt;RawDaylioTagGroup&gt; = emptyList()</ID>
     <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioEntry$val note_title: String = ""</ID>
     <ID>ConstructorParameterNaming:DaylioImporter.kt:RawDaylioMood$val custom_name: String = ""</ID>
@@ -34,14 +33,6 @@
     <ID>CyclomaticComplexMethod:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun SearchScreen</ID>
     <ID>CyclomaticComplexMethod:StatsScreen.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class) @Composable fun StatsScreen</ID>
     <ID>CyclomaticComplexMethod:YearInPixelsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun YearInPixelsScreen</ID>
-    <ID>LambdaParameterInRestartableEffect:EditActivitiesScreen.kt:countEntriesUsingActivity: suspend (Long) -&gt; Int</ID>
-    <ID>LambdaParameterInRestartableEffect:EditActivitiesScreen.kt:countEntriesUsingGroup: suspend (Long) -&gt; Int</ID>
-    <ID>LambdaParameterInRestartableEffect:EditScalesScreen.kt:countEntriesUsingScale: suspend (Long) -&gt; Int</ID>
-    <ID>LambdaParameterInRestartableEffect:EntryEditorScreen.kt:loadExisting: suspend (Long) -&gt; EntryWithDetails?</ID>
-    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onConsumeQuickEntryTrigger: () -&gt; Unit</ID>
-    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onConsumeTargetRouteTrigger: () -&gt; Unit = {}</ID>
-    <ID>LambdaParameterInRestartableEffect:MoodYouApp.kt:onRequestBiometricPrompt: () -&gt; Unit</ID>
-    <ID>LambdaParameterInRestartableEffect:WidgetLockedPlaceholder.kt:loadData: suspend () -&gt; T</ID>
     <ID>LargeClass:DaylioImporter.kt:DaylioImporter</ID>
     <ID>LargeClass:MoodYouViewModel.kt:MoodYouViewModel : AndroidViewModel</ID>
     <ID>LongMethod:AchievementsCalculator.kt:AchievementsCalculator$fun compute: AchievementsSummary</ID>
@@ -81,7 +72,6 @@
     <ID>MaxLineLength:PdfExportScreen.kt:val</ID>
     <ID>MaxLineLength:PdfExporter.kt:PdfExporter$drawWrappedText("音声メモ: ${item.voiceMemos.size}件 ($durations)", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)</ID>
     <ID>MaxLineLength:PdfExporter.kt:PdfExporter$val rangeText = "${options.periodLabel} (${options.startDate.format(dateHeaderFmt)} 〜 ${options.endDate.format(dateHeaderFmt)})"</ID>
-    <ID>ModifierComposed:Motion.kt:fun Modifier.springPressScale: Modifier</ID>
     <ID>ModifierMissing:AchievementsScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class) @Composable fun AchievementsScreen</ID>
     <ID>ModifierMissing:DaylioImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun DaylioImportScreen</ID>
     <ID>ModifierMissing:EditActivitiesScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun EditActivitiesScreen</ID>
@@ -117,7 +107,6 @@
     <ID>ParameterNaming:PinLockScreen.kt:onPinEntered: suspend (String) -&gt; PinEntryOutcome</ID>
     <ID>ReturnCount:MediaPathValidator.kt:MediaPathValidator$private fun resolveConfinedOrNull: File?</ID>
     <ID>SwallowedException:ReceiverWorkTest.kt:ReceiverWorkTest$e: TimeoutCancellationException</ID>
-    <ID>SwallowedException:SafBackupManager.kt:SafBackupManager$e: SecurityException</ID>
     <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$internal fun decryptToFile</ID>
     <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$private fun decryptSingleSegment: Int</ID>
     <ID>ThrowsCount:BackupCrypto.kt:BackupCrypto$private fun decryptV2Segments</ID>
@@ -175,7 +164,6 @@
     <ID>TooManyFunctions:SafBackupManager.kt:SafBackupManager</ID>
     <ID>TooManyFunctions:ScaleDao.kt:ScaleDao</ID>
     <ID>TooManyFunctions:UserPreferencesRepository.kt:UserPreferencesRepository : PinAuthStore</ID>
-    <ID>UnusedParameter:Color.kt:MoodPaletteColors$level: Int</ID>
     <ID>ViewModelForwarding:MoodYouApp.kt:AchievementsRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>
     <ID>ViewModelForwarding:MoodYouApp.kt:CalendarTabHost( viewModel = viewModel, startOfWeek = preferences.startOfWeek, bottomContentPadding = innerPadding, onNavigate = navigateTo, )</ID>
     <ID>ViewModelForwarding:MoodYouApp.kt:EditActivitiesRouteHost( viewModel = viewModel, onBack = { navigateBackFrom(entry.id) }, )</ID>

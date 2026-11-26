@@ -47,10 +47,10 @@ internal class AutoBackupEncryptionUpdater(
       saveConfig(false, null)
       return Result.success(Unit)
     }
-    if (!PassphrasePolicy.isAcceptableForSetup(passphrase)) {
+    if (passphrase == null || !PassphrasePolicy.isAcceptableForSetup(passphrase)) {
       return Result.failure(IllegalArgumentException("Passphrase does not meet minimum policy"))
     }
-    val wrapped = wrapPassphrase(passphrase!!).getOrElse { return Result.failure(it) }
+    val wrapped = wrapPassphrase(passphrase).getOrElse { return Result.failure(it) }
     saveConfig(true, wrapped)
     return Result.success(Unit)
   }

@@ -63,11 +63,11 @@ fun SearchScreen(
   allEntries: List<EntryWithDetails>,
   moods: List<MoodEntity>,
   activities: List<ActivityEntity>,
-  initialActivityId: Long? = null,
   onEntryClick: (Long) -> Unit,
   onToggleFavorite: (EntryWithDetails) -> Unit,
   onDeleteEntry: (Long) -> Unit,
   onBack: () -> Unit,
+  initialActivityId: Long? = null,
   scalesById: Map<Long, ScaleEntity> = emptyMap(),
   voiceMemoController: VoiceMemoController? = null,
 ) {

@@ -903,7 +903,7 @@ object DaylioImporter {
 
   internal fun parseRfc4180Csv(input: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
-    var currentRow = mutableListOf<String>()
+    val currentRow = mutableListOf<String>()
     val currentField = StringBuilder()
     var inQuotes = false
     var i = 0
@@ -932,8 +932,8 @@ object DaylioImporter {
           }
           '\n' -> {
             currentRow.add(currentField.toString())
-            rows.add(currentRow)
-            currentRow = mutableListOf()
+            rows.add(currentRow.toList())
+            currentRow.clear()
             currentField.setLength(0)
           }
           else -> currentField.append(ch)
@@ -943,7 +943,7 @@ object DaylioImporter {
     }
     if (currentField.isNotEmpty() || currentRow.isNotEmpty()) {
       currentRow.add(currentField.toString())
-      rows.add(currentRow)
+      rows.add(currentRow.toList())
     }
     return rows
   }

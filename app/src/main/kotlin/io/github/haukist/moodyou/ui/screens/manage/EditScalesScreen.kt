@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,7 @@ fun EditScalesScreen(
   countEntriesUsingScale: suspend (Long) -> Int,
   onBack: () -> Unit,
 ) {
+  val latestCountEntriesUsingScale by rememberUpdatedState(countEntriesUsingScale)
   var showCreateDialog by remember { mutableStateOf(false) }
   var editingScale by remember { mutableStateOf<ScaleEntity?>(null) }
   var deletingScale by remember { mutableStateOf<ScaleEntity?>(null) }
@@ -213,7 +215,7 @@ fun EditScalesScreen(
 
   deletingScale?.let { scale ->
     val entryCount by produceState<Int?>(initialValue = null, scale.id) {
-      value = countEntriesUsingScale(scale.id)
+      value = latestCountEntriesUsingScale(scale.id)
     }
     ConfirmDeleteDialog(
       title = "尺度を削除しますか？",

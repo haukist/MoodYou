@@ -30,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,12 +63,7 @@ fun DaylioImportScreen(
   var result by remember { mutableStateOf<DaylioImportResult?>(null) }
   var isBusy by remember { mutableStateOf(false) }
   val busyOrImporting = isBusy || isImporting
-
-  LaunchedEffect(preview, busyOrImporting) {
-    if (preview == null && !busyOrImporting) {
-      selectedFileName = null
-    }
-  }
+  val displayedFileName = selectedFileName.takeIf { preview != null || busyOrImporting }
 
   val launchFilePicker = rememberExternalFlowLauncher(
     contract = ActivityResultContracts.OpenDocument(),
@@ -142,7 +136,7 @@ fun DaylioImportScreen(
             ) {
               Icon(Icons.Rounded.FileUpload, contentDescription = null)
               Spacer(Modifier.width(8.dp))
-              Text(selectedFileName?.let { "別のファイルを選択 ($it)" } ?: "CSV または .daylio ファイルを選択")
+              Text(displayedFileName?.let { "別のファイルを選択 ($it)" } ?: "CSV または .daylio ファイルを選択")
             }
           }
         }

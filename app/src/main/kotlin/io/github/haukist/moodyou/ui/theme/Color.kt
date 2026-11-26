@@ -28,8 +28,6 @@ data class MoodPaletteColors(
     val base = colorForLevel(level)
     return base.copy(alpha = if (isDark) 0.24f else 0.16f)
   }
-
-  fun onColorForLevel(level: Int): Color = Color.White
 }
 
 fun moodPaletteFor(

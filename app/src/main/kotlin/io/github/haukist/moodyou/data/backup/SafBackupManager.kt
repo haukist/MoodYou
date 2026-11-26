@@ -105,6 +105,7 @@ object SafBackupManager {
       throw e
     } catch (e: SecurityException) {
       // Persisted SAF grant revoked or provider refused access: retrying cannot fix this.
+      Log.w(TAG, "Auto-backup folder access denied", e)
       recordFailure(deps.preferencesRepository, "自動バックアップ失敗: フォルダへのアクセスが拒否されました")
     } catch (e: Exception) {
       recordFailure(

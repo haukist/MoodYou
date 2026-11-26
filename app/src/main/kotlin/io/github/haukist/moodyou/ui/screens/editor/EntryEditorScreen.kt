@@ -202,6 +202,7 @@ fun EntryEditorScreen(
       )
     )
   }
+  val latestLoadExisting by rememberUpdatedState(loadExisting)
   val latestOnStatusChanged by rememberUpdatedState(externalControl.onStatusChanged)
   val latestOnDiscardResult by rememberUpdatedState(externalControl.onDiscardResult)
   val latestOnConsumeSaveState by rememberUpdatedState(onConsumeSaveState)
@@ -482,7 +483,7 @@ fun EntryEditorScreen(
     if (editingEntryId != null && !hasLoadedExisting) {
       loadState = EditorLoadState.LOADING
       val loadedDraft = try {
-        loadExisting(editingEntryId)?.toEditorDraft()
+        latestLoadExisting(editingEntryId)?.toEditorDraft()
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

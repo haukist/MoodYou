@@ -179,18 +179,24 @@ object PdfExporter {
       canvas = null
     }
 
-    fun startNewPage() {
+    fun startNewPage(): Canvas {
       finishPage()
       pageNumber++
       val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
-      currentPage = doc.startPage(info)
-      canvas = currentPage!!.canvas
+      val page = doc.startPage(info)
+      currentPage = page
+      val newCanvas = page.canvas
+      canvas = newCanvas
       cursorY = MARGIN_TOP
+      return newCanvas
     }
 
-    fun ensureSpace(neededHeight: Float) {
-      if (canvas == null || cursorY + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
+    fun ensureSpace(neededHeight: Float): Canvas {
+      val existing = canvas
+      return if (existing == null || cursorY + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
         startNewPage()
+      } else {
+        existing
       }
     }
 
@@ -208,8 +214,7 @@ object PdfExporter {
         .build()
       if (layout.height + extraBottomGap <= PAGE_CONTENT_HEIGHT) {
         // Fits on one page: keep the paragraph together, moving to a new page if needed.
-        ensureSpace(layout.height + extraBottomGap)
-        canvas!!.withTranslation(x, cursorY) {
+        ensureSpace(layout.height + extraBottomGap).withTranslation(x, cursorY) {
           layout.draw(this)
         }
         cursorY += layout.height + extraBottomGap
@@ -221,7 +226,7 @@ object PdfExporter {
       val lineCount = layout.lineCount
       val lineTops = IntArray(lineCount) { layout.getLineTop(it) }
       val lineBottoms = IntArray(lineCount) { layout.getLineBottom(it) }
-      ensureSpace((lineBottoms[0] - lineTops[0]).toFloat())
+      var sliceCanvas = ensureSpace((lineBottoms[0] - lineTops[0]).toFloat())
       val slices = paginateTextLines(
         lineTops = lineTops,
         lineBottoms = lineBottoms,
@@ -229,7 +234,7 @@ object PdfExporter {
         fullPageAvailable = PAGE_CONTENT_HEIGHT,
       )
       slices.forEachIndexed { index, slice ->
-        if (index > 0) startNewPage()
+        if (index > 0) sliceCanvas = startNewPage()
         val sliceTop = lineTops[slice.first].toFloat()
         val sliceBottom = lineBottoms[slice.last].toFloat()
         // Only page-break edges are clipped to line bounds. The paragraph's outer edges open up to
@@ -237,8 +242,7 @@ object PdfExporter {
         // last line's bottom (tall emoji, accents) are not cut off.
         val clipTop = if (index == 0) sliceTop - cursorY else sliceTop
         val clipBottom = if (index == slices.lastIndex) sliceTop + PAGE_HEIGHT - cursorY else sliceBottom
-        val activeCanvas = canvas!!
-        activeCanvas.withTranslation(x, cursorY - sliceTop) {
+        sliceCanvas.withTranslation(x, cursorY - sliceTop) {
           clipRect(-x, clipTop, PAGE_WIDTH - x, clipBottom)
           layout.draw(this)
         }
@@ -248,10 +252,10 @@ object PdfExporter {
     }
 
     try {
-      startNewPage()
+      val firstPageCanvas = startNewPage()
 
       if (options.includeSummaryPage) {
-        val activeCanvas = canvas!!
+        val activeCanvas = firstPageCanvas
         fillPaint.color = Color.rgb(235, 246, 240)
         activeCanvas.drawRoundRect(
           RectF(MARGIN_X, cursorY, PAGE_WIDTH - MARGIN_X, cursorY + 68f),
@@ -293,10 +297,9 @@ object PdfExporter {
           }
 
           for (tier in 5 downTo 1) {
-            ensureSpace(22f)
+            val c = ensureSpace(22f)
             val count = moodCounts[tier] ?: 0
             val pct = count * 100f / total
-            val c = canvas!!
             val barColor = paletteHexArgb[tier] ?: Color.rgb(13, 122, 95)
 
             fillPaint.color = barColor
@@ -322,8 +325,7 @@ object PdfExporter {
           if (activityCounts.isNotEmpty()) {
             drawWrappedText("よく記録したアクティビティ（上位10件）", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
             for (actCount in activityCounts.take(10)) {
-              ensureSpace(18f)
-              val c = canvas!!
+              val c = ensureSpace(18f)
               c.drawText("• ${actCount.activity.name}", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
               val rightLabel = "${actCount.count}回"
               val w = boldBodyPaint.measureText(rightLabel)
@@ -342,8 +344,7 @@ object PdfExporter {
           if (scaleRows.isNotEmpty()) {
             drawWrappedText("尺度の平均値", headingPaint, MARGIN_X, CONTENT_WIDTH, 6f)
             for ((scaleName, pair) in scaleRows) {
-              ensureSpace(18f)
-              val c = canvas!!
+              val c = ensureSpace(18f)
               c.drawText("• $scaleName", MARGIN_X + 8f, cursorY + 11f, bodyPaint)
               val avgTxt = String.format(Locale.US, "平均 %.1f / %d", pair.first, pair.second)
               val w = boldBodyPaint.measureText(avgTxt)
@@ -371,8 +372,7 @@ object PdfExporter {
           val timeText = LogicalDateHelper.formatTime(item.entry.timestampUtc, zoneId)
           val tierColor = paletteHexArgb[item.mood.groupId] ?: Color.rgb(13, 122, 95)
 
-          ensureSpace(56f)
-          val headerCanvas = canvas!!
+          val headerCanvas = ensureSpace(56f)
           fillPaint.color = tierColor
           headerCanvas.drawCircle(MARGIN_X + 8f, cursorY + 9f, 6.5f, fillPaint)
 
@@ -419,16 +419,21 @@ object PdfExporter {
             val perRow = ((CONTENT_WIDTH - 22) / (thumbSize + gap).toInt()).coerceAtLeast(1)
             val rowsNeeded = (item.photos.size + perRow - 1) / perRow
             var drawnInRow = 0
+            var rowCanvas: Canvas? = null
             for (photo in item.photos) {
               if (drawnInRow == 0) {
-                ensureSpace(thumbSize + 8f)
+                rowCanvas = ensureSpace(thumbSize + 8f)
               }
               val photoFile = MediaPathValidator.resolveSafeMediaFile(filesDir, photo.relativePath)
               val bitmap = photoFile?.let { decodeDownsampledBitmap(it, 200) }
               if (bitmap != null) {
                 val x = MARGIN_X + 22f + drawnInRow * (thumbSize + gap)
                 try {
-                  drawCenterCroppedBitmap(canvas!!, bitmap, RectF(x, cursorY, x + thumbSize, cursorY + thumbSize))
+                  drawCenterCroppedBitmap(
+                    rowCanvas ?: ensureSpace(thumbSize + 8f),
+                    bitmap,
+                    RectF(x, cursorY, x + thumbSize, cursorY + thumbSize),
+                  )
                 } finally {
                   bitmap.recycle()
                 }
@@ -444,8 +449,7 @@ object PdfExporter {
             }
           }
 
-          ensureSpace(12f)
-          canvas!!.drawLine(MARGIN_X, cursorY + 2f, PAGE_WIDTH - MARGIN_X, cursorY + 2f, strokePaint)
+          ensureSpace(12f).drawLine(MARGIN_X, cursorY + 2f, PAGE_WIDTH - MARGIN_X, cursorY + 2f, strokePaint)
           cursorY += 12f
         }
       }

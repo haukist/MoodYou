@@ -287,6 +287,9 @@ fun MoodYouApp(
     }
   }
   val latestApplyExternalNav by rememberUpdatedState(applyExternalNavigation)
+  val latestOnConsumeQuickEntryTrigger by rememberUpdatedState(onConsumeQuickEntryTrigger)
+  val latestOnConsumeTargetRouteTrigger by rememberUpdatedState(onConsumeTargetRouteTrigger)
+  val latestOnRequestBiometricPrompt by rememberUpdatedState(onRequestBiometricPrompt)
 
   val activeEditorStatus = if (currentRoute is MoodYouRoute.Editor) {
     editorStatuses[currentEntry.id] ?: EditorDraftStatus.UNKNOWN
@@ -299,7 +302,7 @@ fun MoodYouApp(
       if (currentRoute !is MoodYouRoute.Editor || activeEditorStatus == EditorDraftStatus.CLEAN) {
         val nav = pendingExternalNav
         pendingExternalNav = null
-        if (nav != null) applyExternalNavigation(nav)
+        if (nav != null) latestApplyExternalNav(nav)
       }
     }
     if (currentRoute !is MoodYouRoute.Editor) {
@@ -317,9 +320,9 @@ fun MoodYouApp(
       if (currentRoute is MoodYouRoute.Editor) {
         pendingExternalNav = nav
       } else {
-        applyExternalNavigation(nav)
+        latestApplyExternalNav(nav)
       }
-      onConsumeQuickEntryTrigger()
+      latestOnConsumeQuickEntryTrigger()
     }
   }
 
@@ -332,18 +335,18 @@ fun MoodYouApp(
         if (currentRoute is MoodYouRoute.Editor) {
           pendingExternalNav = nav
         } else {
-          applyExternalNavigation(nav)
+          latestApplyExternalNav(nav)
         }
       } else {
         Log.w("MoodYouApp", "Ignoring unknown external target: $rawTarget")
       }
-      onConsumeTargetRouteTrigger()
+      latestOnConsumeTargetRouteTrigger()
     }
   }
 
   LaunchedEffect(lockState, preferences.biometricEnabled) {
     if (lockState == AppLockState.LOCKED && preferences.biometricEnabled) {
-      onRequestBiometricPrompt()
+      latestOnRequestBiometricPrompt()
     }
   }
 
