@@ -297,4 +297,135 @@ class DaylioImporterTest {
     assertEquals(DaylioImportFormat.DAYLIO_BACKUP, b64Preview.format)
     assertEquals(1, b64Preview.newEntriesCount)
   }
+
+  private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray =
+    ByteArrayOutputStream().use { baos ->
+      ZipOutputStream(baos).use { zos ->
+        entries.forEach { (name, bytes) ->
+          zos.putNextEntry(ZipEntry(name))
+          zos.write(bytes)
+          zos.closeEntry()
+        }
+      }
+      baos.toByteArray()
+    }
+
+  @Test
+  fun previewImport_stagesExtensionlessChecksumPhotosAndRejectsNonImages() {
+    val daylioJson = """
+      {
+        "customMoods": [{"id": 1, "custom_name": "最高", "mood_group_id": 1}],
+        "tags": [],
+        "assets": [
+          {"id": 1, "checksum": "a1b2c3", "type": 1},
+          {"id": 2, "checksum": "d4e5f6", "type": 1}
+        ],
+        "dayEntries": [{
+          "id": 1, "minute": 0, "hour": 9, "day": 3, "month": 4, "year": 2025,
+          "mood": 1, "note_title": "", "note": "photo", "tags": [], "assets": [1, 2]
+        }]
+      }
+    """.trimIndent()
+    val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
+    val zipBytes = zipOf(
+      "backup.daylio" to daylioJson.toByteArray(Charsets.UTF_8),
+      "assets/photos/2025/5/a1b2c3" to png,
+      "assets/photos/2025/5/d4e5f6" to "not an image".toByteArray(Charsets.UTF_8),
+    )
+
+    val stagingRoot = tempFolder.newFolder("staging_checksum")
+    DaylioImporter.previewImport(zipBytes, baseExisting(), DaylioPreviewConfig(stagingRoot = stagingRoot)).use {
+      assertEquals(1, it.photoCount)
+      val staged = it.entriesToImport.single().attachedPhotoFiles.single()
+      assertEquals("png", staged.extension)
+      assertArrayEquals(png, staged.readBytes())
+      assertTrue(it.warnings.any { warning -> warning.contains("画像として認識できない") })
+    }
+  }
+
+  @Test
+  fun previewImport_resolvesNamedWebpAndUppercaseJpegAssets() {
+    val daylioJson = """
+      {
+        "customMoods": [{"id": 1, "custom_name": "最高", "mood_group_id": 1}],
+        "tags": [],
+        "assets": [
+          {"id": 1, "checksum": "WebpSum", "type": 1},
+          {"id": 2, "checksum": "jpegsum", "type": 1}
+        ],
+        "dayEntries": [{
+          "id": 1, "minute": 0, "hour": 9, "day": 3, "month": 4, "year": 2025,
+          "mood": 1, "note_title": "", "note": "photos", "tags": [], "assets": [1, 2]
+        }]
+      }
+    """.trimIndent()
+    val webp = "RIFF".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0, 0) + "WEBPVP8 ".toByteArray(Charsets.US_ASCII)
+    val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+    val zipBytes = zipOf(
+      "backup.daylio" to daylioJson.toByteArray(Charsets.UTF_8),
+      "assets/photos/WebpSum.webp" to webp,
+      "photos/JPEGSUM.JPG" to jpeg,
+    )
+
+    DaylioImporter.previewImport(
+      zipBytes,
+      baseExisting(),
+      DaylioPreviewConfig(stagingRoot = tempFolder.newFolder("staging_named")),
+    ).use {
+      val staged = it.entriesToImport.single().attachedPhotoFiles
+      assertEquals(listOf("webp", "jpg"), staged.map { file -> file.extension })
+      assertArrayEquals(webp, staged[0].readBytes())
+      assertArrayEquals(jpeg, staged[1].readBytes())
+    }
+  }
+
+  @Test
+  fun previewImport_fallsBackToDatetimeWhenEntryHasNoCalendarYear() {
+    val zone = ZoneId.of("Asia/Tokyo")
+    val datetime = java.time.ZonedDateTime.of(2023, 7, 14, 22, 30, 0, 0, zone).toInstant().toEpochMilli()
+    val json = """
+      {"customMoods":[{"id":1,"custom_name":"最高","mood_group_id":1}],"tags":[],"assets":[],
+       "dayEntries":[{"id":1,"datetime":$datetime,"mood":1,"note_title":"","note":"no year"}]}
+    """.trimIndent()
+
+    val preview = DaylioImporter.previewImport(json.toByteArray(Charsets.UTF_8), baseExisting(), DaylioPreviewConfig(zoneId = zone))
+
+    assertEquals("2023-07-14", preview.entriesToImport.single().logicalDate)
+
+    // An out-of-range month or day is not clamped into a valid date; datetime wins instead.
+    val invalidMonth = json.replace("\"datetime\"", "\"year\":2023,\"month\":12,\"day\":1,\"datetime\"")
+    val invalidDay = json.replace("\"datetime\"", "\"year\":2023,\"month\":1,\"day\":31,\"datetime\"")
+    for (variant in listOf(invalidMonth, invalidDay)) {
+      val fallback = DaylioImporter.previewImport(
+        variant.toByteArray(Charsets.UTF_8),
+        baseExisting(),
+        DaylioPreviewConfig(zoneId = zone),
+      )
+      assertEquals("2023-07-14", fallback.entriesToImport.single().logicalDate)
+    }
+  }
+
+  @Test
+  fun previewImport_reportsCorruptZipWithReadableMessage() {
+    val valid = zipOf("backup.daylio" to "{}".toByteArray(Charsets.UTF_8))
+    // Keep the local-file header signature but corrupt the compression method and data.
+    val corrupt = valid.copyOf(40).also { it[8] = 0x7F }
+
+    val error = assertThrows(IllegalArgumentException::class.java) {
+      DaylioImporter.previewImport(corrupt, baseExisting(), DaylioPreviewConfig(stagingRoot = tempFolder.newFolder("staging_corrupt")))
+    }
+    assertTrue(error.message.orEmpty().contains("破損"))
+  }
+
+  @Test
+  fun parseRfc4180Csv_handlesLoneCarriageReturnsAndLiteralMidFieldQuotes() {
+    assertEquals(
+      listOf(listOf("a", "b"), listOf("c", "d"), listOf("e", "f")),
+      DaylioImporter.parseRfc4180Csv("a,b\rc,d\r\ne,f"),
+    )
+    assertEquals(
+      listOf(listOf("5\" screen", "say \"hi\"", "x,y")),
+      DaylioImporter.parseRfc4180Csv("5\" screen,\"say \"\"hi\"\"\",\"x,y\""),
+    )
+  }
 }

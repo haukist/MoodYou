@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import io.github.haukist.moodyou.data.backup.ArchiveLimitExceededException
 import io.github.haukist.moodyou.data.backup.ArchiveLimits
 import io.github.haukist.moodyou.data.backup.BoundedArchiveIo
+import io.github.haukist.moodyou.data.backup.BoundedZipEntryStream
 import io.github.haukist.moodyou.data.backup.BoundedZipReader
 import io.github.haukist.moodyou.data.backup.CopyBound
 import io.github.haukist.moodyou.data.backup.LimitKind
@@ -30,6 +31,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.Closeable
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -43,6 +45,7 @@ import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipException
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -198,9 +201,10 @@ internal data class RawDaylioEntry(
   val id: Long = 0,
   val minute: Int = 0,
   val hour: Int = 12,
-  val day: Int = 1,
-  val month: Int = 0,
-  val year: Int = 2024,
+  // Nullable so entries without a full calendar date fall back to `datetime` instead of a fixed date.
+  val day: Int? = null,
+  val month: Int? = null,
+  val year: Int? = null,
   val datetime: Long = 0,
   val mood: Long = 0,
   val note: String = "",
@@ -272,6 +276,17 @@ object DaylioImporter {
 
   private const val DAYLIO_STAGING_PREFIX = "daylio_import_"
   private const val HEADER_SNIFF_BYTES = 1024
+  private const val IMAGE_SNIFF_BYTES = 12
+  private val IMAGE_EXTENSIONS = setOf("jpg", "png", "gif", "webp", "heic")
+  private val IMAGE_NAME_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif")
+  private val HEIF_BRANDS = listOf("heic", "heix", "hevc", "heim", "heis", "mif1", "msf1")
+  private val IMAGE_SIGNATURES: List<Pair<String, (ByteArray) -> Boolean>> = listOf(
+    "jpg" to { head -> head.hasBytesAt(0, 0xFF, 0xD8, 0xFF) },
+    "png" to { head -> head.hasBytesAt(0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) },
+    "gif" to { head -> head.hasAsciiAt(0, "GIF87a") || head.hasAsciiAt(0, "GIF89a") },
+    "webp" to { head -> head.hasAsciiAt(0, "RIFF") && head.hasAsciiAt(8, "WEBP") },
+    "heic" to { head -> head.hasAsciiAt(4, "ftyp") && HEIF_BRANDS.any { head.hasAsciiAt(8, it) } },
+  )
   private val logger = Logger.getLogger("DaylioImporter")
 
   private val json = Json {
@@ -378,6 +393,18 @@ object DaylioImporter {
     }
   }
 
+  private fun parseZipSource(spooled: File, ctx: ArchiveDecodeContext): List<ParsedDaylioEntry> =
+    try {
+      FileInputStream(spooled).use { stream -> parseDaylioArchive(stream, ctx) }
+    } catch (e: ZipException) {
+      throw corruptArchive(e)
+    } catch (e: EOFException) {
+      throw corruptArchive(e)
+    }
+
+  private fun corruptArchive(cause: Exception) =
+    IllegalArgumentException("DaylioバックアップZIPが破損または途中で切れているため読み込めません。", cause)
+
   private fun decodeSpooledSource(
     spooled: File,
     ctx: ArchiveDecodeContext,
@@ -386,9 +413,7 @@ object DaylioImporter {
     return try {
       when {
         BoundedArchiveIo.isZipHeader(head) -> {
-          val entries = FileInputStream(spooled).use { stream ->
-            parseDaylioArchive(stream, ctx)
-          }
+          val entries = parseZipSource(spooled, ctx)
           DaylioImportFormat.DAYLIO_BACKUP to entries
         }
         looksLikeJsonOrBase64Daylio(head) -> {
@@ -657,7 +682,30 @@ object DaylioImporter {
       ?: allMoods.firstOrNull()
 
   private fun safeImageExtension(name: String): String =
-    if (name.lowercase(Locale.ROOT).endsWith(".png")) "png" else "jpg"
+    name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in IMAGE_EXTENSIONS } ?: "jpg"
+
+  /**
+   * Daylio stores photos under `assets/photos/.../<checksum>` without an extension; older exports and
+   * hand-made archives use regular image names. Content is verified by [sniffImageExtension].
+   */
+  private fun isCandidateImageEntry(lowerName: String): Boolean {
+    val baseName = lowerName.substringAfterLast('/')
+    val extension = baseName.substringAfterLast('.', "")
+    return extension in IMAGE_NAME_EXTENSIONS ||
+      (lowerName.startsWith("assets/photos/") && extension.isEmpty() && baseName.isNotEmpty())
+  }
+
+  /** Returns the file extension matching the image signature, or null when [file] is not an image. */
+  internal fun sniffImageExtension(file: File): String? {
+    val head = BoundedArchiveIo.readPrefix(file, IMAGE_SNIFF_BYTES)
+    return IMAGE_SIGNATURES.firstOrNull { (_, matches) -> matches(head) }?.first
+  }
+
+  private fun ByteArray.hasBytesAt(offset: Int, vararg expected: Int): Boolean =
+    size >= offset + expected.size && expected.indices.all { this[offset + it] == expected[it].toByte() }
+
+  private fun ByteArray.hasAsciiAt(offset: Int, text: String): Boolean =
+    size >= offset + text.length && text.indices.all { this[offset + it] == text[it].code.toByte() }
 
   private fun copySingleStagedPhoto(
     stagedFile: File,
@@ -794,20 +842,18 @@ object DaylioImporter {
     ctx: ArchiveDecodeContext,
   ): List<ParsedDaylioEntry> {
     var payloadBytes: ByteArray? = null
-    val stagedImages = mutableMapOf<String, File>()
-    val stagedPhotosDir = File(ctx.stagingDir, "photos").apply { mkdirs() }
-    var imageCounter = 0
+    val staging = ImageStaging(File(ctx.stagingDir, "photos").apply { mkdirs() })
 
     BoundedZipReader(ctx.config.limits, ctx.isCancelled).forEachEntry(zipStream) { entry, entryStream ->
       val lower = entry.name.lowercase(Locale.ROOT)
       if (lower.endsWith(".daylio") || lower.endsWith("backup.json")) {
         payloadBytes = entryStream.readBytes(ctx.config.limits.maxJsonBytes, entry.name)
-      } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) {
-        val stagedFile = File(stagedPhotosDir, "staged_${imageCounter++}.${safeImageExtension(entry.name)}")
-        entryStream.copyToFile(stagedFile, ctx.config.limits.maxSingleMediaBytes, entry.name)
-        stagedImages[entry.name.substringAfterLast('/')] = stagedFile
-        stagedImages[entry.name] = stagedFile
+      } else if (isCandidateImageEntry(lower)) {
+        stageCandidateImage(entry.name, entryStream, staging, ctx.config.limits.maxSingleMediaBytes)
       }
+    }
+    if (staging.rejectedCount > 0) {
+      ctx.warnings.add("画像として認識できない添付ファイル ${staging.rejectedCount} 件をスキップしました。")
     }
 
     val payload = payloadBytes
@@ -815,7 +861,49 @@ object DaylioImporter {
       ctx.warnings.add("バックアップZIP内に backup.daylio が見つかりませんでした。")
       return emptyList()
     }
-    return parseDaylioJsonPayload(payload, stagedImages, ctx.config.zoneId, ctx.warnings)
+    return parseDaylioJsonPayload(payload, staging.byLowercaseName, ctx.config.zoneId, ctx.warnings)
+  }
+
+  /** Staged archive images keyed by lowercase entry path and lowercase base name. */
+  private class ImageStaging(val dir: File) {
+    val byLowercaseName = mutableMapOf<String, File>()
+    var nextIndex = 0
+    var rejectedCount = 0
+  }
+
+  private fun stageCandidateImage(
+    entryName: String,
+    entryStream: BoundedZipEntryStream,
+    staging: ImageStaging,
+    maxBytes: Long,
+  ) {
+    val index = staging.nextIndex++
+    val rawFile = File(staging.dir, "staged_$index.tmp")
+    entryStream.copyToFile(rawFile, maxBytes, entryName)
+    val extension = sniffImageExtension(rawFile)
+    if (extension == null) {
+      rawFile.delete()
+      staging.rejectedCount++
+      return
+    }
+    val stagedFile = File(staging.dir, "staged_$index.$extension")
+    if (!rawFile.renameTo(stagedFile)) {
+      rawFile.copyTo(stagedFile, overwrite = true)
+      rawFile.delete()
+    }
+    val lowerName = entryName.lowercase(Locale.ROOT)
+    staging.byLowercaseName[lowerName.substringAfterLast('/')] = stagedFile
+    staging.byLowercaseName[lowerName] = stagedFile
+  }
+
+  private class DaylioLookups(
+    backup: RawDaylioBackupJson,
+    val archiveImages: Map<String, File>,
+    val zoneId: ZoneId,
+  ) {
+    val moodById = backup.customMoods.associateBy { it.id }
+    val tagById = backup.tags.associateBy { it.id }
+    val assetById = backup.assets.associateBy { it.id }
   }
 
   private fun parseDaylioJsonPayload(
@@ -824,6 +912,14 @@ object DaylioImporter {
     zoneId: ZoneId,
     warnings: MutableList<String>,
   ): List<ParsedDaylioEntry> {
+    val backup = decodeDaylioBackup(rawBytes, warnings) ?: return emptyList()
+    val lookups = DaylioLookups(backup, archiveImages, zoneId)
+    return backup.dayEntries.mapNotNull { raw ->
+      resolveEntryDate(raw, zoneId)?.let { localDate -> toParsedEntry(raw, localDate, lookups) }
+    }
+  }
+
+  private fun decodeDaylioBackup(rawBytes: ByteArray, warnings: MutableList<String>): RawDaylioBackupJson? {
     val trimmed = rawBytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
     val jsonText = if (trimmed.startsWith("{")) {
       trimmed
@@ -832,120 +928,139 @@ object DaylioImporter {
         Base64.getMimeDecoder().decode(trimmed).toString(Charsets.UTF_8).removePrefix("\uFEFF")
       }.getOrElse {
         warnings.add("Daylioバックアップのデコードに失敗しました。")
-        return emptyList()
+        return null
       }
     }
-
-    val backup = runCatching {
+    return runCatching {
       json.decodeFromString<RawDaylioBackupJson>(jsonText)
     }.getOrElse { e ->
       warnings.add("Daylio JSONの解析に失敗しました: ${e.message}")
-      return emptyList()
+      null
+    }
+  }
+
+  /** Uses the calendar fields when all are present and valid, otherwise the `datetime` instant. */
+  private fun resolveEntryDate(raw: RawDaylioEntry, zoneId: ZoneId): LocalDate? {
+    val year = raw.year?.takeIf { it > 0 }
+    val month = raw.month
+    val day = raw.day
+    // Out-of-range values throw instead of being clamped, so they fall back to `datetime`.
+    if (year != null && month != null && day != null) {
+      runCatching { LocalDate.of(year, month + 1, day) }
+        .getOrNull()
+        ?.let { return it }
+    }
+    if (raw.datetime <= 0L) return null
+    return runCatching { Instant.ofEpochMilli(raw.datetime).atZone(zoneId).toLocalDate() }.getOrNull()
+  }
+
+  private fun toParsedEntry(raw: RawDaylioEntry, localDate: LocalDate, lookups: DaylioLookups): ParsedDaylioEntry {
+    val timestamp = if (raw.datetime > 0L) {
+      raw.datetime
+    } else {
+      ZonedDateTime.of(
+        localDate,
+        LocalTime.of(raw.hour.coerceIn(0, 23), raw.minute.coerceIn(0, 59)),
+        lookups.zoneId,
+      ).toInstant().toEpochMilli()
     }
 
-    val moodById = backup.customMoods.associateBy { it.id }
-    val tagById = backup.tags.associateBy { it.id }
-    val assetById = backup.assets.associateBy { it.id }
+    val rawMood = lookups.moodById[raw.mood]
+    // Daylio's mood_group_id is 1 (rad) .. 5 (awful); MoodYou uses 5 (最高) .. 1 (最悪).
+    val moodYouGroupId = rawMood?.let { (6 - it.mood_group_id).coerceIn(1, 5) } ?: 3
+    val moodName = rawMood?.custom_name?.takeIf { it.isNotBlank() }
+      ?: defaultJapaneseMoodNameForTier(moodYouGroupId)
 
-    return backup.dayEntries.mapNotNull { raw ->
-      val localDate = runCatching {
-        LocalDate.of(raw.year, (raw.month + 1).coerceIn(1, 12), raw.day.coerceIn(1, 31))
-      }.getOrNull() ?: run {
-        if (raw.datetime > 0L) {
-          Instant.ofEpochMilli(raw.datetime).atZone(zoneId).toLocalDate()
-        } else {
-          return@mapNotNull null
-        }
-      }
+    return ParsedDaylioEntry(
+      logicalDate = LogicalDateHelper.toDateString(localDate),
+      timestampUtc = timestamp,
+      moodName = moodName,
+      moodYouGroupId = moodYouGroupId,
+      activityNames = raw.tags.mapNotNull { tagId -> lookups.tagById[tagId]?.name?.takeIf { it.isNotBlank() } },
+      noteTitle = stripBasicHtml(raw.note_title),
+      noteText = stripBasicHtml(raw.note),
+      isFavorite = raw.isFavorite,
+      attachedPhotoFiles = raw.assets.mapNotNull { assetId ->
+        lookups.assetById[assetId]?.let { resolveArchiveImage(lookups.archiveImages, it) }
+      },
+    )
+  }
 
-      val timestamp = if (raw.datetime > 0L) {
-        raw.datetime
-      } else {
-        ZonedDateTime.of(
-          localDate,
-          LocalTime.of(raw.hour.coerceIn(0, 23), raw.minute.coerceIn(0, 59)),
-          zoneId,
-        ).toInstant().toEpochMilli()
-      }
-
-      val rawMood = moodById[raw.mood]
-      // Daylio's mood_group_id is 1 (rad) .. 5 (awful); MoodYou uses 5 (最高) .. 1 (最悪).
-      val moodYouGroupId = rawMood?.let { (6 - it.mood_group_id).coerceIn(1, 5) } ?: 3
-      val moodName = rawMood?.custom_name?.takeIf { it.isNotBlank() }
-        ?: defaultJapaneseMoodNameForTier(moodYouGroupId)
-
-      val activityNames = raw.tags.mapNotNull { tagId -> tagById[tagId]?.name?.takeIf { it.isNotBlank() } }
-
-      val attachedFiles = raw.assets.mapNotNull { assetId ->
-        val asset = assetById[assetId] ?: return@mapNotNull null
-        archiveImages[asset.checksum]
-          ?: archiveImages["${asset.checksum}.jpg"]
-          ?: archiveImages["${asset.checksum}.jpeg"]
-          ?: archiveImages["${asset.checksum}.png"]
-          ?: archiveImages["${asset.id}.jpg"]
-          ?: archiveImages["${asset.id}.jpeg"]
-          ?: archiveImages["${asset.id}.png"]
-      }
-
-      ParsedDaylioEntry(
-        logicalDate = LogicalDateHelper.toDateString(localDate),
-        timestampUtc = timestamp,
-        moodName = moodName,
-        moodYouGroupId = moodYouGroupId,
-        activityNames = activityNames,
-        noteTitle = stripBasicHtml(raw.note_title),
-        noteText = stripBasicHtml(raw.note),
-        isFavorite = raw.isFavorite,
-        attachedPhotoFiles = attachedFiles,
-      )
+  /** Finds the staged image for [asset] by checksum or id, with or without an image extension. */
+  private fun resolveArchiveImage(archiveImages: Map<String, File>, asset: RawDaylioAsset): File? {
+    val stems = listOfNotNull(
+      asset.checksum.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT),
+      asset.id.takeIf { it > 0L }?.toString(),
+    )
+    return stems.firstNotNullOfOrNull { stem ->
+      archiveImages[stem] ?: IMAGE_NAME_EXTENSIONS.firstNotNullOfOrNull { archiveImages["$stem.$it"] }
     }
   }
 
   internal fun parseRfc4180Csv(input: String): List<List<String>> {
-    val rows = mutableListOf<List<String>>()
-    val currentRow = mutableListOf<String>()
-    val currentField = StringBuilder()
-    var inQuotes = false
+    val csv = CsvRecordBuilder()
     var i = 0
     while (i < input.length) {
-      val ch = input[i]
-      if (inQuotes) {
-        if (ch == '"') {
-          if (i + 1 < input.length && input[i + 1] == '"') {
-            currentField.append('"')
-            i++
-          } else {
-            inQuotes = false
-          }
-        } else {
-          currentField.append(ch)
-        }
-      } else {
-        when (ch) {
-          '"' -> inQuotes = true
-          ',' -> {
-            currentRow.add(currentField.toString())
-            currentField.setLength(0)
-          }
-          '\r' -> {
-            // Skip CR before LF
-          }
-          '\n' -> {
-            currentRow.add(currentField.toString())
-            rows.add(currentRow.toList())
-            currentRow.clear()
-            currentField.setLength(0)
-          }
-          else -> currentField.append(ch)
-        }
+      i += if (csv.consume(input[i], input.getOrNull(i + 1))) 2 else 1
+    }
+    return csv.build()
+  }
+
+  private class CsvRecordBuilder {
+    private val rows = mutableListOf<List<String>>()
+    private val row = mutableListOf<String>()
+    private val field = StringBuilder()
+    private var inQuotes = false
+
+    /** Handles [ch]; returns true when [next] was consumed as part of it. */
+    fun consume(ch: Char, next: Char?): Boolean =
+      if (inQuotes) consumeQuoted(ch, next) else consumeUnquoted(ch, next)
+
+    fun build(): List<List<String>> {
+      if (field.isNotEmpty() || row.isNotEmpty()) endRecord()
+      return rows
+    }
+
+    private fun consumeQuoted(ch: Char, next: Char?): Boolean = when {
+      ch == '"' && next == '"' -> {
+        field.append('"')
+        true
       }
-      i++
+      ch == '"' -> {
+        inQuotes = false
+        false
+      }
+      else -> {
+        field.append(ch)
+        false
+      }
     }
-    if (currentField.isNotEmpty() || currentRow.isNotEmpty()) {
-      currentRow.add(currentField.toString())
-      rows.add(currentRow.toList())
+
+    private fun consumeUnquoted(ch: Char, next: Char?): Boolean {
+      when (ch) {
+        // A quote opens a quoted field only at the start of a field; elsewhere it is literal text.
+        '"' -> if (field.isEmpty()) inQuotes = true else field.append(ch)
+        ',' -> endField()
+        // CRLF, LF and a lone CR (classic Mac) all end a record.
+        '\r', '\n' -> {
+          endRecord()
+          return ch == '\r' && next == '\n'
+        }
+        else -> field.append(ch)
+      }
+      return false
     }
-    return rows
+
+    private fun endField() {
+      row.add(field.toString())
+      field.setLength(0)
+    }
+
+    private fun endRecord() {
+      endField()
+      rows.add(row.toList())
+      row.clear()
+    }
   }
 
   private fun parseFlexibleDate(raw: String): LocalDate? {

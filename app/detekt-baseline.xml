@@ -17,7 +17,6 @@
     <ID>CyclomaticComplexMethod:CalendarScreen.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class) @Composable fun CalendarScreen</ID>
     <ID>CyclomaticComplexMethod:DaylioImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun DaylioImportScreen</ID>
     <ID>CyclomaticComplexMethod:DaylioImporter.kt:DaylioImporter$private fun parseCsv: List&lt;ParsedDaylioEntry&gt;</ID>
-    <ID>CyclomaticComplexMethod:DaylioImporter.kt:DaylioImporter$private fun parseDaylioJsonPayload: List&lt;ParsedDaylioEntry&gt;</ID>
     <ID>CyclomaticComplexMethod:EntryCard.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class) @Composable fun EntryCard</ID>
     <ID>CyclomaticComplexMethod:EntryEditorScreen.kt:@OptIn( ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class, ) @Composable fun EntryEditorScreen</ID>
     <ID>CyclomaticComplexMethod:ExpressiveCharts.kt:@OptIn(ExperimentalMaterial3ExpressiveApi::class) @Composable fun MoodLineChart</ID>
@@ -38,7 +37,6 @@
     <ID>LongMethod:AchievementsCalculator.kt:AchievementsCalculator$fun compute: AchievementsSummary</ID>
     <ID>LongMethod:BackupManager.kt:BackupManager$private suspend fun readBackupPayload: MoodYouBackupV1</ID>
     <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseCsv: List&lt;ParsedDaylioEntry&gt;</ID>
-    <ID>LongMethod:DaylioImporter.kt:DaylioImporter$private fun parseDaylioJsonPayload: List&lt;ParsedDaylioEntry&gt;</ID>
     <ID>LongMethod:DefaultSeedData.kt:DefaultSeedData$fun defaultWritingTemplates: List&lt;WritingTemplateEntity&gt;</ID>
     <ID>LongMethod:MoodBadge.kt:private fun DrawScope.drawMoodFace</ID>
     <ID>LongMethod:MoodYouDatabase.kt:MoodYouDatabase.Companion.&lt;no name provided&gt;$override fun migrate</ID>
