@@ -150,7 +150,7 @@ internal fun EntryWithDetails.toEditorDraft(
     moodId = mood.id,
     activityIds = activities.map { it.id }.toSet(),
     scaleValues = scaleValues.associate { it.scaleId to it.value },
-    photos = photos,
+    photos = orderedPhotos,
     voiceMemos = voiceMemos,
     noteTitle = entry.noteTitle,
     noteText = entry.noteText,

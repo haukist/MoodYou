@@ -289,9 +289,10 @@ fun EntryCard(
       }
 
       if (item.photos.isNotEmpty()) {
+        val orderedPhotos = remember(item.photos) { item.orderedPhotos }
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(item.photos, key = { "${it.id}_${it.relativePath}" }) { photo ->
+          items(orderedPhotos, key = { "${it.id}_${it.relativePath}" }) { photo ->
             LocalPhotoImage(
               relativePath = photo.relativePath,
               contentDescription = "添付写真",

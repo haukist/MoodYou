@@ -25,4 +25,15 @@ data class EntryWithDetails(
   val photos: List<EntryPhotoEntity> = emptyList(),
   @Relation(parentColumn = "id", entityColumn = "entry_id")
   val voiceMemos: List<EntryVoiceMemoEntity> = emptyList(),
-)
+) {
+  /**
+   * [photos] in their saved order. @Relation cannot ORDER BY, so the row order is not guaranteed;
+   * use this wherever the order is visible.
+   */
+  val orderedPhotos: List<EntryPhotoEntity>
+    get() = if (photos.size <= 1) photos else photos.sortedWith(PHOTO_ORDER)
+
+  private companion object {
+    val PHOTO_ORDER: Comparator<EntryPhotoEntity> = compareBy({ it.sortOrder }, { it.id })
+  }
+}

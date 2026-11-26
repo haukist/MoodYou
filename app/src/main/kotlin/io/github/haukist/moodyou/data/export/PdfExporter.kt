@@ -413,14 +413,15 @@ object PdfExporter {
             drawWrappedText("音声メモ: ${item.voiceMemos.size}件 ($durations)", mutedPaint, MARGIN_X + 22f, CONTENT_WIDTH - 22, 4f)
           }
 
-          if (options.includePhotos && filesDir != null && item.photos.isNotEmpty()) {
+          val photos = item.orderedPhotos
+          if (options.includePhotos && filesDir != null && photos.isNotEmpty()) {
             val thumbSize = 84f
             val gap = 8f
             val perRow = ((CONTENT_WIDTH - 22) / (thumbSize + gap).toInt()).coerceAtLeast(1)
-            val rowsNeeded = (item.photos.size + perRow - 1) / perRow
+            val rowsNeeded = (photos.size + perRow - 1) / perRow
             var drawnInRow = 0
             var rowCanvas: Canvas? = null
-            for (photo in item.photos) {
+            for (photo in photos) {
               if (drawnInRow == 0) {
                 rowCanvas = ensureSpace(thumbSize + 8f)
               }
