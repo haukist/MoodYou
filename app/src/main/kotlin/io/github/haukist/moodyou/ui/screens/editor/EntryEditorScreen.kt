@@ -1489,7 +1489,10 @@ fun EntryEditorScreen(
       onDismissRequest = { quickAddGroup = null },
       title = { Text("「${group.name}」に追加") },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
           OutlinedTextField(
             value = newName,
             onValueChange = { newName = it },
@@ -1501,7 +1504,7 @@ fun EntryEditorScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            ActivityIconCatalog.options.take(12).forEach { opt ->
+            ActivityIconCatalog.options.forEach { opt ->
               val picked = opt.key == selectedIconKey
               Surface(
                 onClick = { selectedIconKey = opt.key },

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -278,7 +280,11 @@ private fun ReminderEditDialog(
     onDismissRequest = onDismiss,
     title = { Text(if (reminder.id == 0L) "リマインダーを追加" else "リマインダーを編集") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      // The time picker alone nearly fills a small screen; scroll so the message field stays reachable.
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         TimePicker(state = timeState)
         Text(
           text = "繰り返す曜日",

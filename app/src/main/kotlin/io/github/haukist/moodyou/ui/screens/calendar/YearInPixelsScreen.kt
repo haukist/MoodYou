@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.ui.screens.calendar
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -213,7 +214,7 @@ fun YearInPixelsScreen(
                         .clickable { selectedDate = d }
                         .then(
                           if (isSelected) {
-                            Modifier.padding(1.dp)
+                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(4.dp))
                           } else {
                             Modifier
                           }

@@ -9,17 +9,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -280,38 +284,43 @@ fun PinLockScreen(
     modifier = Modifier.fillMaxSize(),
     color = MaterialTheme.colorScheme.background,
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .systemBarsPadding()
-        .padding(horizontal = 32.dp, vertical = 48.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-      PinLockHeader(
-        display = PinHeaderDisplay(
-          title = title,
-          message = state.displayedMessage(subtitle),
-          isError = state.isLockedOut || state.errorText != null,
-        ),
-        enteredCount = state.pin.length,
-        shakeOffsetPx = shakeOffset.value,
-      )
-      PinKeypad(
-        keypadEnabled = state.keypadEnabled,
-        canBackspace = state.keypadEnabled && state.pin.isNotEmpty(),
-        idleEnabled = !state.isVerifying,
-        actions = PinKeypadActions(
-          onDigit = { digit ->
-            state.appendDigit(digit)?.let { completed ->
-              scope.launch { state.submitCompletedPin(completed) }
-            }
-          },
-          onBackspace = state::onBackspace,
-          onBiometricClick = actions.onBiometricClick,
-          onCancel = actions.onCancel,
-        ),
-      )
+    // At least viewport height so SpaceBetween still spreads header and keypad on tall screens,
+    // while landscape or large font sizes scroll instead of clipping the keypad.
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .heightIn(min = maxHeight)
+          .padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        PinLockHeader(
+          display = PinHeaderDisplay(
+            title = title,
+            message = state.displayedMessage(subtitle),
+            isError = state.isLockedOut || state.errorText != null,
+          ),
+          enteredCount = state.pin.length,
+          shakeOffsetPx = shakeOffset.value,
+        )
+        PinKeypad(
+          keypadEnabled = state.keypadEnabled,
+          canBackspace = state.keypadEnabled && state.pin.isNotEmpty(),
+          idleEnabled = !state.isVerifying,
+          actions = PinKeypadActions(
+            onDigit = { digit ->
+              state.appendDigit(digit)?.let { completed ->
+                scope.launch { state.submitCompletedPin(completed) }
+              }
+            },
+            onBackspace = state::onBackspace,
+            onBiometricClick = actions.onBiometricClick,
+            onCancel = actions.onCancel,
+          ),
+        )
+      }
     }
   }
 }

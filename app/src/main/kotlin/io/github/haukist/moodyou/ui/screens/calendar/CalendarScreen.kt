@@ -203,7 +203,7 @@ fun CalendarScreen(
                 label = { Text("すべて") },
               )
             }
-            items(activities.take(12), key = { it.id }) { act ->
+            items(activities, key = { it.id }) { act ->
               FilterChip(
                 selected = filterActivityId == act.id,
                 onClick = {

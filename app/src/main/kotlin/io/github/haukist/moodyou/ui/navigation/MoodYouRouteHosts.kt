@@ -582,6 +582,7 @@ internal fun MemoriesRouteHost(
     onToggleFavorite = { item ->
       viewModel.toggleFavorite(item.entry.id, !item.entry.isFavorite)
     },
+    onDeleteEntry = viewModel::deleteEntry,
     onBack = onBack,
   )
 }

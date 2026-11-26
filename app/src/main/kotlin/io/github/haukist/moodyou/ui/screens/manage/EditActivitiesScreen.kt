@@ -805,7 +805,10 @@ private fun ActivityEditDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
@@ -822,7 +825,7 @@ private fun ActivityEditDialog(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          ActivityIconCatalog.options.take(18).forEach { opt ->
+          ActivityIconCatalog.options.forEach { opt ->
             val picked = opt.key == iconKey
             Surface(
               onClick = { iconKey = opt.key },

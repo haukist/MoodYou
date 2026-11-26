@@ -814,7 +814,7 @@ private fun CreateGoalDialog(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              activities.take(15).forEach { act ->
+              activities.forEach { act ->
                 FilterChip(
                   selected = selectedActivityId == act.id,
                   onClick = {
@@ -837,7 +837,7 @@ private fun CreateGoalDialog(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              ActivityIconCatalog.options.take(12).forEach { opt ->
+              ActivityIconCatalog.options.forEach { opt ->
                 val selected = opt.key == newIconKey
                 Surface(
                   shape = CircleShape,
