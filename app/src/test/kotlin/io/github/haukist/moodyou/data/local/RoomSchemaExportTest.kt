@@ -45,7 +45,9 @@ class RoomSchemaExportTest {
     )
     val v3 = v2 + "milestones"
     val v4 = v3 + "app_metadata"
-    val expectedTablesByVersion = mapOf(1 to v1, 2 to v2, 3 to v3, 4 to v4)
+    // v5 only dropped redundant indices.
+    val v5 = v4
+    val expectedTablesByVersion = mapOf(1 to v1, 2 to v2, 3 to v3, 4 to v4, 5 to v5)
 
     assertEquals(MoodYouDatabase.DB_VERSION, expectedTablesByVersion.keys.max())
     val jsonFiles = dir.listFiles { file -> file.extension == "json" }?.map { it.name }?.toSet().orEmpty()

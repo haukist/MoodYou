@@ -23,8 +23,8 @@ import androidx.room.Index
       onDelete = ForeignKey.CASCADE,
     ),
   ],
+  // entry_id lookups use the primary key index (entry_id is its leftmost column).
   indices = [
-    Index(value = ["entry_id"]),
     Index(value = ["scale_id"]),
   ],
 )

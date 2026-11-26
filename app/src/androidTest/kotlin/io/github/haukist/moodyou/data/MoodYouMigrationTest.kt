@@ -91,6 +91,27 @@ class MoodYouMigrationTest {
   }
 
   @Test
+  fun migrate4To5_dropsRedundantEntryIdIndicesAndKeepsRows() {
+    helper.createDatabase(dbName, 4).use { db ->
+      insertV1SampleData(db)
+      db.execSQL(
+        "INSERT INTO scales (id, name, icon_key, scale_type, labels_json, sort_order, is_archived) " +
+          "VALUES (3, 'sleep', 'bedtime', 'NUMBER_10', '[]', 0, 0)",
+      )
+      db.execSQL("INSERT INTO entry_scale_values (entry_id, scale_id, value) VALUES (10, 3, 4)")
+    }
+
+    helper.runMigrationsAndValidate(dbName, 5, true, MoodYouDatabase.MIGRATION_4_5).use { migrated ->
+      assertEquals(1, queryCount(migrated, "entry_activities"))
+      assertEquals(1, queryCount(migrated, "entry_scale_values"))
+      migrated.query(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN " +
+          "('index_entry_activities_entry_id', 'index_entry_scale_values_entry_id')",
+      ).use { cursor -> assertEquals(0, cursor.count) }
+    }
+  }
+
+  @Test
   fun migrate3To4_populatedDatabaseSetsSeedVersion() {
     helper.createDatabase(dbName, 3).use { db ->
       db.execSQL("INSERT INTO mood_groups (id, default_key, sort_order) VALUES (5, 'rad', 5)")
@@ -127,7 +148,7 @@ class MoodYouMigrationTest {
   }
 
   @Test
-  fun migrate1To4_allMigrationsSucceedAndRoomOpensCleanly() = runTest {
+  fun migrate1ToCurrentVersion_allMigrationsSucceedAndRoomOpensCleanly() = runTest {
     helper.createDatabase(dbName, 1).use { db ->
       insertV1SampleData(db)
     }
@@ -140,7 +161,11 @@ class MoodYouMigrationTest {
     ).use { migrated ->
       assertEquals(FROZEN_SEED_VERSION_AT_3_4, readSeedVersion(migrated))
       migrated.query("PRAGMA foreign_key_check").use { cursor ->
-        assertEquals("Unexpected FK violations after 1->4 migration", 0, cursor.count)
+        assertEquals(
+          "Unexpected FK violations after 1->${MoodYouDatabase.DB_VERSION} migration",
+          0,
+          cursor.count,
+        )
       }
     }
 

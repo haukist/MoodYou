@@ -64,12 +64,20 @@ abstract class MoodYouDatabase : RoomDatabase() {
   abstract fun appMetadataDao(): AppMetadataDao
 
   companion object {
-    internal const val DB_VERSION = 4
+    internal const val DB_VERSION = 5
 
     @Volatile private var instance: MoodYouDatabase? = null
 
     // Frozen v3->v4 initial seed version; do not track future seed bumps here.
     private const val SEED_VERSION_AT_MIGRATION_3_4 = "1"
+
+    /** Drops entry_id indices that duplicate the leading column of each table's primary key. */
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP INDEX IF EXISTS `index_entry_activities_entry_id`")
+        db.execSQL("DROP INDEX IF EXISTS `index_entry_scale_values_entry_id`")
+      }
+    }
 
     val MIGRATION_3_4 = object : Migration(3, 4) {
       override fun migrate(db: SupportSQLiteDatabase) {
@@ -225,6 +233,7 @@ abstract class MoodYouDatabase : RoomDatabase() {
         MIGRATION_1_2,
         MIGRATION_2_3,
         MIGRATION_3_4,
+        MIGRATION_4_5,
       )
 
     fun getInstance(context: Context): MoodYouDatabase {
