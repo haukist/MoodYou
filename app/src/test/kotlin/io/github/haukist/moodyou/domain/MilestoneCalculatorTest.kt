@@ -88,6 +88,7 @@ class MilestoneCalculatorTest {
     val end = LocalDate.of(2026, 12, 31)
     val expected = mapOf(
       "2026-03-29" to LocalDate.of(2026, 2, 28),
+      "2026-03-30" to LocalDate.of(2026, 2, 28),
       "2026-03-31" to LocalDate.of(2026, 2, 28),
       "2026-05-31" to LocalDate.of(2026, 4, 30),
       "2026-07-31" to LocalDate.of(2026, 6, 30),
@@ -107,6 +108,80 @@ class MilestoneCalculatorTest {
       LocalDate.of(2026, 2, 28),
     )
     assertEquals(listOf(LocalDate.of(2026, 1, 28)), days)
+  }
+
+  @Test
+  fun oneMonthBefore_leapYearMonthEndTargetsFireOnceOnFeb29() {
+    val start = LocalDate.of(2024, 1, 1)
+    val end = LocalDate.of(2024, 12, 31)
+    listOf("2024-03-29", "2024-03-30", "2024-03-31").forEach { target ->
+      assertEquals(
+        "leap target $target",
+        listOf(LocalDate.of(2024, 2, 29)),
+        monthBeforeAlertDays(monthBeforeOnly(target), start, end),
+      )
+    }
+    assertEquals(
+      listOf(LocalDate.of(2024, 1, 29)),
+      monthBeforeAlertDays(monthBeforeOnly("2024-02-29"), start, end),
+    )
+  }
+
+  @Test
+  fun oneMonthBefore_yearlyLeapDayFollowsFeb28InCommonYearsAndFeb29InLeapYears() {
+    val yearlyLeapDay = monthBeforeOnly("2024-02-29", repeatYearly = true)
+    assertEquals(
+      listOf(LocalDate.of(2025, 1, 28)),
+      monthBeforeAlertDays(yearlyLeapDay, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 3, 1)),
+    )
+    assertEquals(
+      listOf(LocalDate.of(2028, 1, 29)),
+      monthBeforeAlertDays(yearlyLeapDay, LocalDate.of(2028, 1, 1), LocalDate.of(2028, 3, 1)),
+    )
+  }
+
+  @Test
+  fun oneMonthBefore_yearlyJanuaryTargetFiresOnceAcrossYearBoundary() {
+    val yearly = monthBeforeOnly("2020-01-31", repeatYearly = true)
+    assertEquals(
+      listOf(LocalDate.of(2026, 12, 31)),
+      monthBeforeAlertDays(yearly, LocalDate.of(2026, 12, 1), LocalDate.of(2027, 1, 31)),
+    )
+    val alert = MilestoneCalculator.findDueAlerts(listOf(yearly), LocalDate.of(2026, 12, 31)).single()
+    assertEquals(LocalDate.of(2027, 1, 31), alert.status.nextOccurrence)
+    assertEquals(7, alert.status.anniversaryNumber)
+  }
+
+  @Test
+  fun yearlyMilestoneWithFutureBaseDate_remindersWaitForFirstOccurrenceThenRepeat() {
+    val future = MilestoneEntity(
+      id = 12L,
+      category = "RELATIONSHIP",
+      title = "結婚式",
+      targetDate = "2027-08-15",
+      iconKey = "heart",
+      repeatYearly = true,
+      notifyOnDay = true,
+      notifyOneDayBefore = false,
+      notifyOneWeekBefore = false,
+      notifyOneMonthBefore = true,
+    )
+    val alerts = generateSequence(LocalDate.of(2026, 1, 1)) { it.plusDays(1) }
+      .takeWhile { !it.isAfter(LocalDate.of(2027, 8, 15)) }
+      .flatMap { day -> MilestoneCalculator.findDueAlerts(listOf(future), day).map { day to it } }
+      .toList()
+    assertEquals(
+      listOf(
+        LocalDate.of(2027, 7, 15) to MilestoneReminderKind.ONE_MONTH_BEFORE,
+        LocalDate.of(2027, 8, 15) to MilestoneReminderKind.ON_DAY,
+      ),
+      alerts.map { (day, alert) -> day to alert.kind },
+    )
+    assertNull(alerts.last().second.status.anniversaryNumber)
+
+    val afterFirst = MilestoneCalculator.evaluate(future, LocalDate.of(2027, 8, 16))!!
+    assertEquals(LocalDate.of(2028, 8, 15), afterFirst.nextOccurrence)
+    assertEquals(1, afterFirst.anniversaryNumber)
   }
 
   @Test
