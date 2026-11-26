@@ -1112,7 +1112,7 @@ class MoodYouDatabaseTest {
           }]
         }
       """.trimIndent().toByteArray(Charsets.UTF_8)
-      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x10, 0x20, 0x30)
+      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0x10, 0x20, 0x30)
       val zipBytes = ByteArrayOutputStream().use { baos ->
         ZipOutputStream(baos).use { zos ->
           zos.putNextEntry(ZipEntry("backup.daylio"))
@@ -1194,7 +1194,7 @@ class MoodYouDatabaseTest {
           }]
         }
       """.trimIndent().toByteArray(Charsets.UTF_8)
-      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x42, 0x43)
+      val photoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0x42, 0x43)
       val zipBytes = ByteArrayOutputStream().use { baos ->
         ZipOutputStream(baos).use { zos ->
           zos.putNextEntry(ZipEntry("backup.daylio"))
@@ -1489,14 +1489,17 @@ class MoodYouDatabaseTest {
           zos.putNextEntry(ZipEntry("backup.daylio"))
           zos.write(daylioJson)
           zos.closeEntry()
+          // Real signatures: staged images are verified by content, not by file name.
+          val jpegHeader = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+          val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
           zos.putNextEntry(ZipEntry("assets/photos/dup_chk.jpg"))
-          zos.write(byteArrayOf(1, 2, 3))
+          zos.write(jpegHeader + byteArrayOf(1, 2, 3))
           zos.closeEntry()
           zos.putNextEntry(ZipEntry("assets/photos/png_chk.png"))
-          zos.write(byteArrayOf(4, 5, 6))
+          zos.write(pngHeader + byteArrayOf(4, 5, 6))
           zos.closeEntry()
           zos.putNextEntry(ZipEntry("assets/photos/jpeg_chk.jpeg"))
-          zos.write(byteArrayOf(7, 8, 9))
+          zos.write(jpegHeader + byteArrayOf(7, 8, 9))
           zos.closeEntry()
         }
         baos.toByteArray()
