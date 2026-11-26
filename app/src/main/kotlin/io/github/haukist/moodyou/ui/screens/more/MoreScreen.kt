@@ -1,6 +1,5 @@
 package io.github.haukist.moodyou.ui.screens.more
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
@@ -201,7 +200,7 @@ fun MoreScreen(
   onImportBackupUri: suspend (Uri, CharArray?) -> BackupImportSummary = { _, _ ->
     BackupImportSummary(0, 0, 0)
   },
-  onSelectAutoBackupFolder: (String?) -> Unit = {},
+  onSelectAutoBackupFolder: (Uri) -> Unit = {},
   onAutoBackupFrequencyChange: (AutoBackupFrequency) -> Unit = {},
   autoBackupEncryption: AutoBackupEncryptionUi = AutoBackupEncryptionUi(),
   onRunSafBackupNow: suspend () -> SafBackupResult = { SafBackupResult(false, message = "未設定") },
@@ -303,16 +302,7 @@ fun MoreScreen(
     actionLabel = "フォルダ選択画面",
     onLaunchError = onShowMessage,
   ) { uri ->
-    if (uri != null) {
-      runCatching {
-        context.contentResolver.takePersistableUriPermission(
-          uri,
-          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-        )
-      }
-      onSelectAutoBackupFolder(uri.toString())
-      onShowMessage("自動バックアップ先フォルダを設定しました")
-    }
+    if (uri != null) onSelectAutoBackupFolder(uri)
   }
 
   val launchExportCsv = rememberExternalFlowLauncher(

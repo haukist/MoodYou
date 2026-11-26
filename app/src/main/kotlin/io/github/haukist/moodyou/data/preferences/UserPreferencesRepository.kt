@@ -83,6 +83,11 @@ enum class AutoBackupFrequency(val displayName: String) {
   WEEKLY("毎週"),
 }
 
+data class AutoBackupFolderSettings(
+  val folderUri: String?,
+  val frequency: AutoBackupFrequency,
+)
+
 data class AutoBackupEncryptionConfig(
   val enabled: Boolean,
   val encryptedPassphrase: String?,
@@ -267,6 +272,15 @@ class UserPreferencesRepository(
     return AutoBackupEncryptionConfig(
       enabled = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPT_ENABLED] ?: false,
       encryptedPassphrase = devicePrefs[DeviceKeys.AUTO_BACKUP_ENCRYPTED_PASSPHRASE],
+    )
+  }
+
+  /** Reads the SAF auto-backup folder and frequency, propagating [IOException] instead of defaulting. */
+  suspend fun getAutoBackupFolderSettingsStrict(): AutoBackupFolderSettings {
+    val devicePrefs = deviceDataStore.data.first()
+    return AutoBackupFolderSettings(
+      folderUri = devicePrefs[DeviceKeys.AUTO_BACKUP_FOLDER_URI],
+      frequency = enumValueOrDefault(devicePrefs[DeviceKeys.AUTO_BACKUP_FREQUENCY], AutoBackupFrequency.OFF),
     )
   }
 

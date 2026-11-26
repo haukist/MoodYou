@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.haukist.moodyou.MoodYouApplication
@@ -88,7 +89,10 @@ import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.time.LocalDate
 import java.time.YearMonth
@@ -129,6 +133,7 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
     .map { it > 0 }
     .stateIn(viewModelScope, SharingStarted.Eagerly, false)
   private val _userMessages = Channel<String>(Channel.BUFFERED)
+  private val autoBackupSettingsMutex = Mutex()
   val userMessages: Flow<String> = _userMessages.receiveAsFlow()
 
   private val _lockStatusError = MutableStateFlow<String?>(null)
@@ -946,27 +951,70 @@ class MoodYouViewModel(application: Application) : AndroidViewModel(application)
   }
 
   // SAF Auto-Backup
-  fun setAutoBackupFolder(uri: String?) {
+  /**
+   * Persists [folder] as the SAF auto-backup destination. Folder and frequency changes share
+   * [autoBackupSettingsMutex] so a slower, older change can never release the grant of a newer one
+   * or reschedule work from stale settings; the outcome is reported through [userMessages] only
+   * after it has been saved.
+   */
+  fun selectAutoBackupFolder(folder: Uri) {
     viewModelScope.launch {
-      prefsRepo.setAutoBackupFolderUri(uri)
-      val current = prefsRepo.getCurrent()
-      MoodYouWorkScheduler.syncAutoBackupSchedule(
-        context = app,
-        frequency = current.autoBackupFrequency,
-        hasFolder = !uri.isNullOrBlank(),
-      )
+      val message = autoBackupSettingsMutex.withLock {
+        try {
+          applyAutoBackupFolder(folder)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Failed to save the auto-backup folder", e)
+          "自動バックアップ先フォルダを保存できませんでした"
+        }
+      }
+      _userMessages.trySend(message)
     }
+  }
+
+  private suspend fun applyAutoBackupFolder(folder: Uri): String {
+    // Strict read: a transient read error must not be mistaken for "no folder" and drop its grant.
+    val settings = prefsRepo.getAutoBackupFolderSettingsStrict()
+    val previous = settings.folderUri?.takeIf { it.isNotBlank() }?.toUri()
+    val resolver = app.contentResolver
+    val granted = withContext(Dispatchers.IO) {
+      SafBackupManager.takeFolderPermission(resolver, folder, current = previous)
+    }
+    if (!granted) {
+      return "このフォルダへの継続的なアクセス権を取得できませんでした。別のフォルダを選択してください"
+    }
+    try {
+      prefsRepo.setAutoBackupFolderUri(folder.toString())
+    } catch (e: IOException) {
+      // Keep the folder that is still configured working and drop the unsaved new grant.
+      withContext(Dispatchers.IO + NonCancellable) {
+        SafBackupManager.releaseOtherPersistedPermissions(resolver, keep = setOfNotNull(previous))
+      }
+      throw e
+    }
+    withContext(Dispatchers.IO) {
+      SafBackupManager.releaseOtherPersistedPermissions(resolver, keep = setOf(folder))
+    }
+    MoodYouWorkScheduler.syncAutoBackupSchedule(
+      context = app,
+      frequency = settings.frequency,
+      hasFolder = true,
+    )
+    return "自動バックアップ先フォルダを設定しました"
   }
 
   fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
     viewModelScope.launch {
-      prefsRepo.setAutoBackupFrequency(frequency)
-      val current = prefsRepo.getCurrent()
-      MoodYouWorkScheduler.syncAutoBackupSchedule(
-        context = app,
-        frequency = frequency,
-        hasFolder = !current.autoBackupFolderUri.isNullOrBlank(),
-      )
+      autoBackupSettingsMutex.withLock {
+        prefsRepo.setAutoBackupFrequency(frequency)
+        val current = prefsRepo.getCurrent()
+        MoodYouWorkScheduler.syncAutoBackupSchedule(
+          context = app,
+          frequency = frequency,
+          hasFolder = !current.autoBackupFolderUri.isNullOrBlank(),
+        )
+      }
     }
   }
 

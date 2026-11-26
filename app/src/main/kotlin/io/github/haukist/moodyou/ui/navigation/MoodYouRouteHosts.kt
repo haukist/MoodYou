@@ -305,7 +305,7 @@ internal fun MoreTabHost(
     onOpenPdfExport = { callbacks.onNavigate(MoodYouRoute.PdfExport()) },
     isEncryptedBackupUri = viewModel::isEncryptedBackupUri,
     onImportBackupUri = viewModel::importBackupUri,
-    onSelectAutoBackupFolder = viewModel::setAutoBackupFolder,
+    onSelectAutoBackupFolder = viewModel::selectAutoBackupFolder,
     onAutoBackupFrequencyChange = viewModel::setAutoBackupFrequency,
     autoBackupEncryption = AutoBackupEncryptionUi(
       isUpdating = isUpdatingAutoBackupEncryption,

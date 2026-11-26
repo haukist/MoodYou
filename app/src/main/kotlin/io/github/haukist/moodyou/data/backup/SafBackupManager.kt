@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.data.backup
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
@@ -58,6 +59,54 @@ object SafBackupManager {
   private const val STALE_TMP_AGE_MS = 60L * 60L * 1000L
   private const val MAX_GENERATIONS = 5
   private val TIMESTAMP_FMT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
+
+  // Some providers append an extension derived from the MIME type ("application/octet-stream").
+  private val AUTO_BACKUP_SUFFIXES = listOf(".zip", ".moodyou.enc", ".moodyou.enc.bin")
+
+  /**
+   * Takes a persisted read/write grant for [folder]. Grants other than [current] and [folder] are
+   * released first so stale grants left by earlier selections cannot exhaust the OS quota and make
+   * the new grant fail. Returns false when the provider refuses a persistable grant.
+   */
+  fun takeFolderPermission(resolver: ContentResolver, folder: Uri, current: Uri?): Boolean {
+    releaseOtherPersistedPermissions(resolver, keep = setOfNotNull(folder, current))
+    return try {
+      resolver.takePersistableUriPermission(
+        folder,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+      )
+      true
+    } catch (e: SecurityException) {
+      Log.w(TAG, "Provider refused a persistable grant for the auto-backup folder", e)
+      false
+    } catch (e: IllegalArgumentException) {
+      Log.w(TAG, "Auto-backup folder URI does not support persistable grants", e)
+      false
+    } catch (e: UnsupportedOperationException) {
+      Log.w(TAG, "Auto-backup folder provider does not support persistable grants", e)
+      false
+    }
+  }
+
+  /**
+   * Releases every persisted URI grant except [keep]. The auto-backup folder is the only grant this
+   * app persists, so grants for previously selected folders would otherwise accumulate towards the
+   * OS limit.
+   */
+  fun releaseOtherPersistedPermissions(resolver: ContentResolver, keep: Set<Uri>) {
+    resolver.persistedUriPermissions
+      .filter { it.uri !in keep }
+      .forEach { permission ->
+        val flags = (if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+          (if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+        if (flags == 0) return@forEach
+        try {
+          resolver.releasePersistableUriPermission(permission.uri, flags)
+        } catch (e: SecurityException) {
+          Log.w(TAG, "Failed to release a persisted URI grant", e)
+        }
+      }
+  }
 
   suspend fun performBackup(
     context: Context,
@@ -287,7 +336,7 @@ object SafBackupManager {
       .filter { file ->
         val name = file.name ?: return@filter false
         file.isFile && file.length() > 0L && name.startsWith(FILE_PREFIX) &&
-          (name.endsWith(".zip") || name.endsWith(".moodyou.enc"))
+          AUTO_BACKUP_SUFFIXES.any { name.endsWith(it, ignoreCase = true) }
       }
       .sortedByDescending { it.name ?: "" }
 
