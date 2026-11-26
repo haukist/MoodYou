@@ -1,10 +1,7 @@
 package io.github.haukist.moodyou.ui.screens.manage
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
 import io.github.haukist.moodyou.data.local.entity.ActivityGroupEntity
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
+import io.github.haukist.moodyou.ui.components.ActivityIconPicker
 import io.github.haukist.moodyou.ui.components.ReorderableColumn
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -789,7 +786,6 @@ private fun GroupLabel(group: ActivityGroupEntity, modifier: Modifier = Modifier
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityEditDialog(
   title: String,
@@ -821,31 +817,7 @@ private fun ActivityEditDialog(
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          ActivityIconCatalog.options.forEach { opt ->
-            val picked = opt.key == iconKey
-            Surface(
-              onClick = { iconKey = opt.key },
-              shape = CircleShape,
-              color = if (picked) MaterialTheme.colorScheme.primaryContainer
-              else MaterialTheme.colorScheme.surfaceContainerHigh,
-              modifier = Modifier.size(38.dp),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = opt.icon,
-                  contentDescription = opt.label,
-                  tint = if (picked) MaterialTheme.colorScheme.onPrimaryContainer
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-          }
-        }
+        ActivityIconPicker(selectedIconKey = iconKey, onSelect = { iconKey = it })
       }
     },
     confirmButton = {

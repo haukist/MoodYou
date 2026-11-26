@@ -94,6 +94,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.haukist.moodyou.BuildConfig
 import io.github.haukist.moodyou.data.backup.BackupExportResult
 import io.github.haukist.moodyou.data.backup.BackupImportSummary
 import io.github.haukist.moodyou.data.backup.PassphrasePolicy
@@ -107,10 +108,10 @@ import io.github.haukist.moodyou.domain.PinRemovalResult
 import io.github.haukist.moodyou.ui.components.PinEntryOutcome
 import io.github.haukist.moodyou.ui.components.PinLockActions
 import io.github.haukist.moodyou.ui.components.PinLockScreen
-import io.github.haukist.moodyou.ui.components.toPinEntryOutcome
 import io.github.haukist.moodyou.ui.components.buildShareChooserIntent
 import io.github.haukist.moodyou.ui.components.rememberExternalActivityStarter
 import io.github.haukist.moodyou.ui.components.rememberExternalFlowLauncher
+import io.github.haukist.moodyou.ui.components.toPinEntryOutcome
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.moodPaletteFor
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -816,7 +817,7 @@ fun MoreScreen(
             Spacer(Modifier.width(14.dp))
             Column {
               Text(
-                text = "Mood You (v0.3.0)",
+                text = "Mood You (v${BuildConfig.VERSION_NAME})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
               )

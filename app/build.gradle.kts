@@ -52,7 +52,8 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    // VERSION_NAME is shown in settings and recorded in backups.
+    buildConfig = true
     shaders = false
   }
 

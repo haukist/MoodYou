@@ -126,6 +126,7 @@ import io.github.haukist.moodyou.data.media.VoiceMemoController
 import io.github.haukist.moodyou.domain.LogicalDateHelper
 import io.github.haukist.moodyou.domain.MarkdownFormatter
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
+import io.github.haukist.moodyou.ui.components.ActivityIconPicker
 import io.github.haukist.moodyou.ui.components.FullScreenPhotoDialog
 import io.github.haukist.moodyou.ui.components.LocalPhotoImage
 import io.github.haukist.moodyou.ui.components.MoodBadge
@@ -1517,31 +1518,7 @@ fun EntryEditorScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            ActivityIconCatalog.options.forEach { opt ->
-              val picked = opt.key == selectedIconKey
-              Surface(
-                onClick = { selectedIconKey = opt.key },
-                shape = CircleShape,
-                color = if (picked) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(40.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = opt.icon,
-                    contentDescription = opt.label,
-                    tint = if (picked) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                  )
-                }
-              }
-            }
-          }
+          ActivityIconPicker(selectedIconKey = selectedIconKey, onSelect = { selectedIconKey = it })
         }
       },
       confirmButton = {

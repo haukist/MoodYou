@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +77,7 @@ import io.github.haukist.moodyou.domain.GoalPreset
 import io.github.haukist.moodyou.domain.GoalPresets
 import io.github.haukist.moodyou.domain.GoalProgress
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
+import io.github.haukist.moodyou.ui.components.ActivityIconPicker
 import io.github.haukist.moodyou.ui.components.rememberToday
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -833,32 +833,7 @@ private fun CreateGoalDialog(
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              ActivityIconCatalog.options.forEach { opt ->
-                val selected = opt.key == newIconKey
-                Surface(
-                  shape = CircleShape,
-                  color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                  else MaterialTheme.colorScheme.surfaceContainerLow,
-                  modifier = Modifier
-                    .size(36.dp)
-                    .clickable { newIconKey = opt.key },
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = opt.icon,
-                      contentDescription = opt.label,
-                      tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                      else MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                }
-              }
-            }
+            ActivityIconPicker(selectedIconKey = newIconKey, onSelect = { newIconKey = it })
           }
         }
       }

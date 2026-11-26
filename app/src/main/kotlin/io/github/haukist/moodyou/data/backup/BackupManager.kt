@@ -2,6 +2,7 @@ package io.github.haukist.moodyou.data.backup
 
 import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
+import io.github.haukist.moodyou.BuildConfig
 import io.github.haukist.moodyou.data.local.DefaultSeedData
 import io.github.haukist.moodyou.data.local.MoodYouDatabase
 import io.github.haukist.moodyou.data.local.entity.ActivityEntity
@@ -93,7 +94,7 @@ class BackupManager(
 
     return MoodYouBackupV1(
       schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
-      appVersion = "0.3.0",
+      appVersion = BuildConfig.VERSION_NAME,
       exportedAtUtc = System.currentTimeMillis(),
       moodGroups = moodDao.getMoodGroups().map {
         BackupMoodGroup(id = it.id, defaultKey = it.defaultKey, sortOrder = it.sortOrder)

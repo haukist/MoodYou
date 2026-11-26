@@ -1,11 +1,7 @@
 package io.github.haukist.moodyou.ui.screens.manage
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,6 +54,7 @@ import io.github.haukist.moodyou.data.local.entity.ScaleEntity
 import io.github.haukist.moodyou.data.local.entity.ScalePreset
 import io.github.haukist.moodyou.data.local.entity.ScalePresets
 import io.github.haukist.moodyou.ui.components.ActivityIconCatalog
+import io.github.haukist.moodyou.ui.components.ActivityIconPicker
 import io.github.haukist.moodyou.ui.components.ReorderableColumn
 import io.github.haukist.moodyou.ui.theme.groupedCardShape
 import io.github.haukist.moodyou.ui.theme.springPressScale
@@ -381,7 +377,6 @@ private fun PresetScalesCard(
  * Create/edit dialog for a scale. For 5-step text scales every step label is editable; the type
  * can only be chosen when [typeEditable] (i.e. on creation).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScaleEditDialog(
   title: String,
@@ -452,32 +447,7 @@ private fun ScaleEditDialog(
             )
           }
         }
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          ActivityIconCatalog.options.forEach { opt ->
-            val picked = opt.key == iconKey
-            Surface(
-              shape = CircleShape,
-              color = if (picked) MaterialTheme.colorScheme.primaryContainer
-              else MaterialTheme.colorScheme.surfaceContainerLow,
-              modifier = Modifier
-                .size(36.dp)
-                .clickable { iconKey = opt.key },
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = opt.icon,
-                  contentDescription = opt.label,
-                  tint = if (picked) MaterialTheme.colorScheme.onPrimaryContainer
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
-        }
+        ActivityIconPicker(selectedIconKey = iconKey, onSelect = { iconKey = it })
       }
     },
     confirmButton = {
